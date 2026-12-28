@@ -821,7 +821,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <key>SUFeedURL</key>
     <string>https://github.com/datayan/songmuse/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string>xTGKkA2z7gn42F0oyb6Qe4YyL+G/RTsKu5jvvsfytTE=</string>
+    <string>tulZcb2qbMIovKiYG+E2eLqbVWl4LR8zLjR9QpRFAUs=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <!-- "自动检查更新"开着才有意义的下一档:自动下载并安装,不用每次弹窗等用户点"安装"。
