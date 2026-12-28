@@ -336,6 +336,7 @@ public enum SettingsSearchCatalog {
         surface(.menuBar, "宽度模式", kw: ["固定", "自适应", "宽度"], group: "布局"),
         surface(.menuBar, "对齐方式", kw: ["居中", "左对齐", "右对齐"], group: "布局"),
         surface(.menuBar, "副行", kw: ["下一句", "译文", "读音", "罗马音", "双排", "两行"], group: "布局"),
+        surface(.menuBar, "Show Album Cover", kw: ["album", "cover", "artwork", "thumbnail", "封面"], group: "布局"),
         surface(.menuBar, "歌词旁的图标", kw: ["进度图标", "图标"], group: "布局"),
         surface(.menuBar, "卡拉OK效果", kw: ["逐字", "染色", "karaoke"], group: "配色"),
         surface(.menuBar, "文字颜色", alt: ["未唱颜色"], kw: ["字色", "颜色", "跟随系统"], group: "配色"),

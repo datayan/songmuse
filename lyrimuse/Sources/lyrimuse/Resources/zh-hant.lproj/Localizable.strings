@@ -93,6 +93,7 @@
 "Discord 未打开" = "Discord 未開啟";
 "GPL-3.0" = "GPL-3.0";
 "GitHub Star 数" = "GitHub Star 數";
+"Karaoke + Song - Artist" = "卡拉OK + 歌名 - 歌手";
 "Last.fm 与 Spotify 的连接已于 %@ 过期，Lyrimuse 中也未勾选 Spotify。" = "Last.fm 與 Spotify 的連線已於 %@ 過期，Lyrimuse 中也未勾選 Spotify。";
 "Last.fm 仅接受约两周内的记录，更早的记录无法补交" = "Last.fm 僅接受約兩週內的記錄，更早的記錄無法補交";
 "Last.fm 已直接连接 Spotify，Lyrimuse 也在记录，保留其中一方即可。" = "Last.fm 已直接連線 Spotify，Lyrimuse 也在記錄，保留其中一方即可。";
@@ -125,6 +126,9 @@
 "Scrobble 的播放器" = "Scrobble 的播放器";
 "Scrobble 规则" = "Scrobble 規則";
 "Server酱" = "Server酱";
+"Show Album Cover" = "顯示專輯封面";
+"Show the current track's album cover on the left side of the menu bar item." = "在選單列左側顯示目前曲目的專輯封面。";
+"Song - Artist + Karaoke" = "歌名 - 歌手 + 卡拉OK";
 "Spotify 上播放的歌曲未记录到 Last.fm" = "Spotify 上播放的歌曲未記錄到 Last.fm";
 "Spotify 专辑页" = "Spotify 專輯頁";
 "Spotify 歌手页" = "Spotify 歌手頁";

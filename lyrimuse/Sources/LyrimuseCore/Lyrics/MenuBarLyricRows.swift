@@ -75,7 +75,8 @@ public enum MenuBarLyricRows {
         case .nextLine: return 0.55
         case .translation: return 0.75
         case .romanization: return 0.6
-        case .trackAboveLyrics, .trackBelowLyrics: return 0.85
+        case .trackAboveLyrics: return 1.0
+        case .trackBelowLyrics: return 0.85
         }
     }
 }

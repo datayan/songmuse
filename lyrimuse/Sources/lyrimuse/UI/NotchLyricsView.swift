@@ -448,8 +448,8 @@ extension LyricSecondaryLine {
         case .nextLine: return L10n.t("下一句")
         case .translation: return L10n.t("译文")
         case .romanization: return L10n.t("读音")
-        case .trackAboveLyrics: return L10n.t("Song - Artist (Top) + Lyrics")
-        case .trackBelowLyrics: return L10n.t("Lyrics (Top) + Song - Artist")
+        case .trackAboveLyrics: return L10n.t("Song - Artist + Karaoke")
+        case .trackBelowLyrics: return L10n.t("Karaoke + Song - Artist")
         }
     }
 }

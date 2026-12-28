@@ -72,6 +72,10 @@ final class MenuBarScrollingLabel: NSView {
     private static let fillAnimationKey = "lyrimuse.karaoke-fill"
     private static let basePositionAnimationKey = "lyrimuse.karaoke-base-pos"
     private static let baseBoundsAnimationKey = "lyrimuse.karaoke-base-bounds"
+    private static let secondaryScrollAnimationKey = "lyrimuse.secondary-marquee"
+    private static let secondaryFillAnimationKey = "lyrimuse.secondary-karaoke-fill"
+    private static let secondaryBasePositionAnimationKey = "lyrimuse.secondary-karaoke-base-pos"
+    private static let secondaryBaseBoundsAnimationKey = "lyrimuse.secondary-karaoke-base-bounds"
     private static let iconFillAnimationKey = "lyrimuse.progress-fill"
     private static let iconBasePositionAnimationKey = "lyrimuse.progress-base-pos"
     private static let iconBaseBoundsAnimationKey = "lyrimuse.progress-base-bounds"
@@ -93,7 +97,17 @@ final class MenuBarScrollingLabel: NSView {
     private let iconFillClipLayer = CALayer()
     private let iconFillLayer = MenuBarDrawnLayer()
     private let secondaryClipLayer = CALayer()
+    private let secondaryContentLayer = CALayer()
+    private let secondaryBaseClipLayer = CALayer()
     private let secondaryTextLayer = MenuBarDrawnLayer()
+    private let secondaryFillClipLayer = CALayer()
+    private let secondaryFillTextLayer = MenuBarDrawnLayer()
+    private let albumCoverLayer = CALayer()
+    static let albumCoverSize: CGFloat = 18
+    static let albumCoverGap: CGFloat = 5
+    static func albumCoverReservedWidth(showing: Bool) -> CGFloat {
+        showing ? albumCoverSize + albumCoverGap : 0
+    }
     /// 前奏/间奏那三颗呼吸圆点。**挂在 `contentLayer` 里**,跟(这一档里是空白的)文字长图
     /// 同一个坐标系 —— 静止落位、对齐方式、槽宽让位这些都由既有的文字那条路算好了,圆点
     /// 只要贴着那张空白位图画就天然落在对的地方,不用再写一套摆位。
@@ -153,6 +167,12 @@ final class MenuBarScrollingLabel: NSView {
         /// 这一档是前奏/间奏三点时,那段间奏的起止(歌词时间轴毫秒)。点亮进度按它算。
         /// nil = 这一档不是三点,或者拿不到窗口(那时三颗点只呼吸、不推进点亮)。
         var gapWindow: GapWindow?
+        /// 副行(如 `trackAboveLyrics` 模式)的逐字染色路径、跟唱滚动路径与滚动配速。
+        var secondaryFillPath: [MenuBarMarquee.KaraokeFillPoint]?
+        var secondaryFollowPath: [MenuBarMarquee.KaraokeFillPoint]?
+        var secondaryPacing: MenuBarMarquee.ScrollPacing?
+        /// 左侧可选专辑封面缩略图是否显示(真实图片单独存 `albumCoverImage`)。
+        var showsAlbumCover: Bool
     }
 
     /// 一段间奏的起止。跟 Core 的 `LyricsGapWindow` 同形但**不复用**:那个住在歌词引擎里,
@@ -166,6 +186,8 @@ final class MenuBarScrollingLabel: NSView {
     private var prepared: MenuBarMarqueeRenderer.PreparedLine?
     /// 副行排好的长图(双排且这一句有副行文字时才有)。
     private var preparedSecondary: MenuBarMarqueeRenderer.PreparedLine?
+    private var preparedSecondaryFill: MenuBarMarqueeRenderer.PreparedLine?
+    private var albumCoverImage: NSImage?
     private var highlighted = false
 
     /// 逐字染色的播放时钟快照:外面(MenuBarStatusItem)对表时存底,内部要重装填色动画
@@ -264,11 +286,26 @@ final class MenuBarScrollingLabel: NSView {
         layer?.addSublayer(iconHostLayer)
         // 副行那一支(双排)。跟主行的 clipLayer 是上下叠的两格,**不进 contentLayer**:
         // 主行滚、副行不滚,挂进去就跟着一起平移了。默认隐藏,双排时 layout() 露出来。
-        for l in [secondaryClipLayer, secondaryTextLayer, secondaryFadeMask] { l.anchorPoint = .zero }
+        for l in [secondaryClipLayer, secondaryContentLayer, secondaryBaseClipLayer, secondaryTextLayer,
+                  secondaryFillClipLayer, secondaryFillTextLayer, secondaryFadeMask] { l.anchorPoint = .zero }
         secondaryClipLayer.masksToBounds = true
         secondaryClipLayer.isHidden = true
-        secondaryClipLayer.addSublayer(secondaryTextLayer)
+        secondaryBaseClipLayer.masksToBounds = true
+        secondaryFillClipLayer.masksToBounds = true
+        secondaryFillClipLayer.isHidden = true
+        secondaryBaseClipLayer.addSublayer(secondaryTextLayer)
+        secondaryContentLayer.addSublayer(secondaryBaseClipLayer)
+        secondaryFillClipLayer.addSublayer(secondaryFillTextLayer)
+        secondaryContentLayer.addSublayer(secondaryFillClipLayer)
+        secondaryClipLayer.addSublayer(secondaryContentLayer)
         layer?.addSublayer(secondaryClipLayer)
+        // 可选专辑封面缩略图(左侧圆角方图)。
+        albumCoverLayer.anchorPoint = .zero
+        albumCoverLayer.cornerRadius = 4
+        albumCoverLayer.masksToBounds = true
+        albumCoverLayer.contentsGravity = .resizeAspectFill
+        albumCoverLayer.isHidden = true
+        layer?.addSublayer(albumCoverLayer)
         // 渐隐遮罩:从左到右 不透明 → 不透明 → 透明,中间那个 location 在 placeSecondaryText 里按格宽算。
         secondaryFadeMask.startPoint = CGPoint(x: 0, y: 0.5)
         secondaryFadeMask.endPoint = CGPoint(x: 1, y: 0.5)
@@ -300,7 +337,13 @@ final class MenuBarScrollingLabel: NSView {
                  icon: IconBadge? = nil,
                  secondaryText: String? = nil,
                  secondaryKind: LyricSecondaryLine = .off,
-                 gapWindow: GapWindow? = nil) {
+                 gapWindow: GapWindow? = nil,
+                 secondaryFillPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
+                 secondaryFollowPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
+                 secondaryPacing: MenuBarMarquee.ScrollPacing? = nil,
+                 albumCover: NSImage? = nil) {
+        let coverChanged = (albumCoverImage !== albumCover)
+        albumCoverImage = albumCover
         let next = Plan(text: text, windowWidth: windowWidth,
                         alignment: AppSettings.shared.menuBarLyricsAlignment,
                         fontWeight: AppSettings.shared.menuBarLyricsFontWeight,
@@ -308,7 +351,18 @@ final class MenuBarScrollingLabel: NSView {
                         fontFamily: AppSettings.shared.menuBarLyricsFontFamily,
                         pacing: pacing, fillPath: fillPath, followPath: followPath, icon: icon,
                         secondaryText: secondaryText, secondaryKind: secondaryKind,
-                        gapWindow: gapWindow)
+                        gapWindow: gapWindow,
+                        secondaryFillPath: secondaryFillPath,
+                        secondaryFollowPath: secondaryFollowPath,
+                        secondaryPacing: secondaryPacing,
+                        showsAlbumCover: albumCover != nil)
+        if coverChanged {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            albumCoverLayer.contents = albumCover
+            albumCoverLayer.isHidden = (albumCover == nil)
+            CATransaction.commit()
+        }
         guard next != plan else {
             isHidden = false
             return
@@ -329,6 +383,7 @@ final class MenuBarScrollingLabel: NSView {
             // 副行文字 / 档位变了要重出位图(副行那张,以及单双排切换时主行那张 —— 字号变了)。
             && plan?.secondaryText == next.secondaryText
             && plan?.secondaryKind == next.secondaryKind
+            && (plan?.secondaryFillPath != nil) == (next.secondaryFillPath != nil)
         // 滚动动画只在**滚动参数**(文字/槽宽/配速)真的变了时才重启。fillPath 从 nil 变成
         // 非 nil **不算** —— 那是"开唱那一刻把逐字填色挂上"(菜单栏订了 compactLine 和
         // currentLine 两条流,后者就管这一下,见 MenuBarStatusItem)。之前它会
@@ -356,6 +411,8 @@ final class MenuBarScrollingLabel: NSView {
         }
         // 换句/换路径后按存底时钟重装填色(时钟按墙钟外推,不用等下一次对表)。
         applyKaraokeFill()
+        applySecondaryScroll()
+        applySecondaryKaraokeFill()
         // 进度图标同理。 它跟换句**没关系**(整首歌一条匀速动画),但重排位图会把
         // contents 换掉、裁剪层的 bounds 也被重设,所以每次走到这儿都得按存底时钟重装一次,
         // 否则换句那一下进度会跳回 0 停在那儿。
@@ -377,6 +434,8 @@ final class MenuBarScrollingLabel: NSView {
             karaokeClock = nil
             applyKaraokeFill()
             applyFollowScroll()
+            applySecondaryScroll()
+            applySecondaryKaraokeFill()
             applyGapDots()
             return
         }
@@ -390,6 +449,8 @@ final class MenuBarScrollingLabel: NSView {
         karaokeClock = next
         applyKaraokeFill()
         applyFollowScroll()
+        applySecondaryScroll()
+        applySecondaryKaraokeFill()
         applyGapDots()
     }
 
@@ -397,8 +458,11 @@ final class MenuBarScrollingLabel: NSView {
     /// 后者)。两者都没有说明这一刻没有可动的东西,重装也只是把静止位置再对一遍,门开着无妨。
     private var hasClockDrivenAnimation: Bool {
         fillClipLayer.animation(forKey: Self.fillAnimationKey) != nil
+            || secondaryFillClipLayer.animation(forKey: Self.secondaryFillAnimationKey) != nil
             || (plan?.followPath != nil
                 && contentLayer.animation(forKey: Self.scrollAnimationKey) != nil)
+            || (plan?.secondaryFollowPath != nil
+                && secondaryContentLayer.animation(forKey: Self.secondaryScrollAnimationKey) != nil)
             // 三点这一档没有文字、既不染色也不滚,上面两条都判不出"有东西在动";不带它的话
             // 漂移门会一直放行重装,锚点每 ~2s 例行重发就把呼吸打回相位起点、看着一顿一顿。
             || gapDotLayers.first?.animation(forKey: Self.gapDotsBreatheAnimationKey) != nil
@@ -452,6 +516,10 @@ final class MenuBarScrollingLabel: NSView {
         fillClipLayer.removeAnimation(forKey: Self.fillAnimationKey)
         baseClipLayer.removeAnimation(forKey: Self.basePositionAnimationKey)
         baseClipLayer.removeAnimation(forKey: Self.baseBoundsAnimationKey)
+        secondaryContentLayer.removeAnimation(forKey: Self.secondaryScrollAnimationKey)
+        secondaryFillClipLayer.removeAnimation(forKey: Self.secondaryFillAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBasePositionAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBaseBoundsAnimationKey)
         // 进度图标那条也必须真的摘掉(同一条理由:留一条 fillMode=forwards 的动画在
         // 隐藏图层上,渲染层会一直为它做无用功)。
         iconFillClipLayer.removeAnimation(forKey: Self.iconFillAnimationKey)
@@ -460,6 +528,8 @@ final class MenuBarScrollingLabel: NSView {
         removeGapDotsAnimations()
         preparedIcon = nil
         preparedSecondary = nil
+        preparedSecondaryFill = nil
+        albumCoverImage = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         textLayer.painter = nil
@@ -467,7 +537,11 @@ final class MenuBarScrollingLabel: NSView {
         fillClipLayer.isHidden = true
         gapDotsHostLayer.isHidden = true
         secondaryTextLayer.painter = nil
+        secondaryFillTextLayer.painter = nil
+        secondaryFillClipLayer.isHidden = true
         secondaryClipLayer.isHidden = true
+        albumCoverLayer.contents = nil
+        albumCoverLayer.isHidden = true
         iconBaseLayer.painter = nil
         iconFillLayer.painter = nil
         iconHostLayer.isHidden = true
@@ -495,9 +569,14 @@ final class MenuBarScrollingLabel: NSView {
         fillClipLayer.removeAnimation(forKey: Self.fillAnimationKey)
         baseClipLayer.removeAnimation(forKey: Self.basePositionAnimationKey)
         baseClipLayer.removeAnimation(forKey: Self.baseBoundsAnimationKey)
+        secondaryContentLayer.removeAnimation(forKey: Self.secondaryScrollAnimationKey)
+        secondaryFillClipLayer.removeAnimation(forKey: Self.secondaryFillAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBasePositionAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBaseBoundsAnimationKey)
         // 三点那条呼吸是无限循环,图层藏起来它也照跑(同 clear() 头注那条理由)。
         removeGapDotsAnimations()
         preparedSecondary = nil
+        preparedSecondaryFill = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         textLayer.painter = nil
@@ -506,7 +585,10 @@ final class MenuBarScrollingLabel: NSView {
         gapDotsHostLayer.isHidden = true
         // 副行是歌词的一部分,跟主行一起收(图标留着)。
         secondaryTextLayer.painter = nil
+        secondaryFillTextLayer.painter = nil
+        secondaryFillClipLayer.isHidden = true
         secondaryClipLayer.isHidden = true
+        albumCoverLayer.isHidden = true
         CATransaction.commit()
     }
 
@@ -519,6 +601,7 @@ final class MenuBarScrollingLabel: NSView {
         lastColorKey = nil // 反白换的是文字色,绕过了 refreshColors 的判重键
         rebuildImage()
         applyKaraokeFill()
+        applySecondaryKaraokeFill()
         // 反白期间进度填色也整个隐掉(同逐字染色:基础图已换成选中色,强调色叠在选中
         // 背景上要么撞色要么看不清)。关掉菜单恢复。
         applyProgressFill()
@@ -574,13 +657,12 @@ final class MenuBarScrollingLabel: NSView {
         let secondary: CGRect?
         /// 那枚进度图标;没开就是 nil。
         let icon: CGRect?
+        /// 左侧可选专辑封面;没开或无图时 nil。
+        let albumCover: CGRect?
     }
 
     func contentGeometry() -> ContentGeometry? {
         guard let plan else { return nil }
-        // 双排(副行开着):主行位图高 = 10pt 字面高取整,副行同理;两行纵向按 MenuBarLyricRows.layout
-        // 落位(10/9pt 实测 12 + 11 = 23 > 22,主行贴顶、副行贴底、中间重叠 1pt)。副行**没有文字**时那一格
-        // 照样占位(高度按副行字体算),主行不会因为这一句缺译文就上下跳。单行:老口径,逐像素不变。
         let twoRows = plan.secondaryKind.showsSecondaryRow
         let height = prepared?.pointHeight
             ?? (twoRows ? MenuBarMarqueeRenderer.boxHeight(for: MenuBarMarqueeRenderer.doubleRowMainFont)
@@ -590,61 +672,40 @@ final class MenuBarScrollingLabel: NSView {
             secondaryHeight: preparedSecondary?.pointHeight
                 ?? MenuBarMarqueeRenderer.boxHeight(for: MenuBarMarqueeRenderer.doubleRowSecondaryFont),
             buttonHeight: bounds.height) : nil
-        // 可视窗口跟 NSStatusBarButton 画 image 的位置对齐:水平居中 + 垂直居中。
-        // 宽度用 plan.windowWidth 而不是 bounds.width —— 按钮比它宽一圈(系统给状态栏项
-        // 留的左右内边距),文字必须落在中间那一块,否则会顶到相邻图标上。
-        // 裁剪窗钳制在自身 bounds 内:bounds 短暂陈旧(启动竞态/尺寸切换
-        // 的一拍)时,原来的居中公式会算出大负数/大偏移,把可视窗甩到槽位外。
-        // 开着进度图标时,这一格里是**并排的两块**:图标 + 间距 + 歌词格。整块一起在按钮里
-        // 居中,图标按设置落在左端或右端;歌词格的宽度**不受影响**(图标占的是额外让出来的
-        // 地方,用户设的「最大宽度」仍然全是歌词的)。
-        //
-        // 让出多宽用 `MenuBarProgressIcon.reservedWidth` —— 跟状态栏项**出生时**算槽宽
-        // 用的是同一个函数。这里另算一遍的后果不是"差几个点":macOS 26 起项的宽度只在出生
-        // 那一刻算数,两边对不上就是歌词画到槽外、压在邻居图标上(见 MenuBarStatusItem
-        // .present 头注)。
         let iconSize = plan.icon.map { MenuBarProgressIcon.size(of: $0.style) } ?? .zero
-        let reserved = MenuBarProgressIcon.reservedWidth(for: plan.icon?.style)
-        // 横向那一半交给 `MenuBarHoverControls.lyricsSlot` —— 悬停三键要落在**同一格**里,
-        // 而它拿不到 `plan`(易失),只能从槽宽反推。两个入口共用一份算式,别在这儿再写一遍
-        // (为什么:那正是 「点暂停生效上一首」那个 bug 的病根,见那个函数的头注)。
+        let iconReserved = MenuBarProgressIcon.reservedWidth(for: plan.icon?.style)
+        let coverReserved = Self.albumCoverReservedWidth(showing: plan.showsAlbumCover)
+        let totalLeadingReserved = coverReserved + (plan.icon?.position == .leading ? iconReserved : 0)
+        let totalReserved = coverReserved + iconReserved
         guard let slot = MenuBarHoverControls.lyricsSlot(
-            buttonWidth: bounds.width, contentWidth: plan.windowWidth + reserved,
-            reservedIconWidth: reserved, iconLeading: plan.icon?.position == .leading)
+            buttonWidth: bounds.width, contentWidth: plan.windowWidth + totalReserved,
+            reservedIconWidth: totalReserved, iconLeading: totalLeadingReserved > 0)
         else { return nil }
         let clipW = slot.width
         let y = rows?.mainY ?? ((bounds.height - height) / 2).rounded()
-        // 左沿取整点:图标宽可以是小数(「经典」20.5pt),落在半个点上的歌词格在 1x 屏(含外接屏菜单栏的
-        // 复制品)上就是半个像素,整行字被插值、发软。向上取,图标和歌词之间的间距只会多、不会挤。
-        let lyricsX = slot.x.rounded(.up)
-        // 图标的 x **也从 slot 推**,不许自己再算一遍。
-        //
-        // 这里原来有一份**重复的**居中算式(`let left = (bounds.width - contentW) / 2`),
-        // 歌词用 `slot.x`、图标用它自己那个 `left`。两份在当时恰好等价,所以一直没露馅 ——
-        // 直到把 `lyricsSlot` 改成贴前缘:歌词左移了 9pt,图标却按旧算式留在原地,
-        // 歌词当场压进图标那一块。这正是本函数头注警告过的「别在这儿再写一遍」,而那份重复
-        // 就藏在头注下面五行。
-        //
-        // 反解关系(跟 lyricsSlot 的定义互为逆运算):
-        //   · 图标在左:slot.x = 图标块左沿 + reserved  → 图标块左沿 = slot.x − reserved
-        //   · 图标在右:slot.x 就是歌词格左沿          → 图标块左沿 = slot.x + 歌词宽 + gap
+        let lyricsX = (coverReserved + (plan.icon?.position == .leading ? iconReserved : 0)).rounded(.up)
         let iconX: CGFloat
         switch plan.icon?.position {
         case .leading:
-            iconX = max(0, (lyricsX - reserved).rounded(.down))
+            iconX = max(coverReserved, (lyricsX - iconReserved).rounded(.down))
         case .trailing:
             iconX = (lyricsX + clipW + MenuBarProgressIcon.gap).rounded()
         default:
             iconX = 0
         }
+        let coverRect: CGRect? = plan.showsAlbumCover ? CGRect(
+            x: 0,
+            y: ((bounds.height - Self.albumCoverSize) / 2).rounded(),
+            width: Self.albumCoverSize,
+            height: Self.albumCoverSize
+        ) : nil
         return ContentGeometry(
             lyrics: CGRect(x: lyricsX, y: y, width: clipW, height: height),
             secondary: rows.map { CGRect(x: lyricsX, y: $0.secondaryY, width: clipW, height: $0.secondaryHeight) },
-            // 图标按自己的高度在按钮里垂直居中 —— 跟"图标独占那一格"时按钮自己居中画
-            // 模板图的落点一致,两态之间切换时图标不会上下跳。
             icon: plan.icon == nil ? nil : CGRect(
                 x: iconX, y: ((bounds.height - iconSize.height) / 2).rounded(),
-                width: iconSize.width, height: iconSize.height))
+                width: iconSize.width, height: iconSize.height),
+            albumCover: coverRect)
     }
 
     // 这里曾经有个 `lyricsSlotFrame`,供悬停三键问"歌词格在哪"(加、当天删)。
@@ -675,16 +736,24 @@ final class MenuBarScrollingLabel: NSView {
             secondaryClipLayer.isHidden = true
         }
         if let icon = geometry.icon { iconHostLayer.frame = icon }
+        if let cover = geometry.albumCover {
+            albumCoverLayer.frame = cover
+            albumCoverLayer.isHidden = false
+        } else {
+            albumCoverLayer.isHidden = true
+        }
         CATransaction.commit()
     }
 
-    /// 副行的横向落点 + 尾部渐隐。装得下按「对齐方式」落位 —— 跟主行静止分支
-    /// (restartAnimation 里的 slack / alignedX)同一套算式;装不下贴左、右端 `MenuBarLyricRows.tailFadeWidth`
-    /// 渐隐,**不滚**(两行各滚各的会乱;副行是辅助信息,尾部看不全可以接受;灵动岛副行同一条规则)。
-    /// layout() 每次都调它:格宽(槽宽 / 图标让位)一变,落点和遮罩都要重算。调用方负责套 CATransaction。
     private func placeSecondaryText() {
         guard let plan, let built = preparedSecondary else {
             secondaryClipLayer.mask = nil
+            return
+        }
+        // `trackAboveLyrics` 模式下副行是当前卡拉OK歌词,需要滚动时交由 applySecondaryScroll 驱动 position.x。
+        if plan.secondaryKind == .trackAboveLyrics && (plan.secondaryPacing != nil || plan.secondaryFollowPath != nil) {
+            secondaryClipLayer.mask = nil
+            applySecondaryScroll()
             return
         }
         let clipW = secondaryClipLayer.bounds.width
@@ -707,7 +776,8 @@ final class MenuBarScrollingLabel: NSView {
             ]
             secondaryClipLayer.mask = secondaryFadeMask
         }
-        secondaryTextLayer.position = CGPoint(x: x, y: 0)
+        secondaryContentLayer.removeAnimation(forKey: Self.secondaryScrollAnimationKey)
+        secondaryContentLayer.position = CGPoint(x: x, y: 0)
     }
 
     /// 「未唱到 / 整行」文字色的**唯一口径**。设置页那个色块也从这里取(定型在菜单栏那一档
@@ -765,6 +835,7 @@ final class MenuBarScrollingLabel: NSView {
         lastColorKey = key
         rebuildImage()
         applyKaraokeFill()
+        applySecondaryKaraokeFill()
         applyProgressFill()
     }
 
@@ -784,6 +855,7 @@ final class MenuBarScrollingLabel: NSView {
     private struct BitmapInputs: Equatable {
         var text: String
         var hasFill: Bool
+        var hasSecondaryFill: Bool
         var icon: IconBadge?
         var fontWeight: OverlayFontWeight
         var fontSize: CGFloat
@@ -803,6 +875,7 @@ final class MenuBarScrollingLabel: NSView {
         var main: MenuBarMarqueeRenderer.PreparedLine
         var fill: MenuBarMarqueeRenderer.PreparedLine?
         var secondary: MenuBarMarqueeRenderer.PreparedLine?
+        var secondaryFill: MenuBarMarqueeRenderer.PreparedLine?
         var icon: (base: MenuBarProgressIcon.Prepared, fill: MenuBarProgressIcon.Prepared)?
     }
 
@@ -818,7 +891,9 @@ final class MenuBarScrollingLabel: NSView {
     private var currentBitmapInputs: BitmapInputs? {
         guard let plan else { return nil }
         return BitmapInputs(
-            text: plan.text, hasFill: plan.fillPath != nil, icon: plan.icon,
+            text: plan.text, hasFill: plan.fillPath != nil,
+            hasSecondaryFill: plan.secondaryFillPath != nil,
+            icon: plan.icon,
             fontWeight: plan.fontWeight, fontSize: plan.fontSize, fontFamily: plan.fontFamily,
             secondaryText: plan.secondaryText, secondaryKind: plan.secondaryKind,
             tint: tintColor, fill: karaokeFillColor, scale: menuBarBitmapScale,
@@ -840,6 +915,7 @@ final class MenuBarScrollingLabel: NSView {
         var built: MenuBarMarqueeRenderer.PreparedLine?
         var fillBuilt: MenuBarMarqueeRenderer.PreparedLine?
         var secondaryBuilt: MenuBarMarqueeRenderer.PreparedLine?
+        var secondaryFillBuilt: MenuBarMarqueeRenderer.PreparedLine?
         var iconBase: MenuBarProgressIcon.Prepared?
         var iconFill: MenuBarProgressIcon.Prepared?
         // 这组输入排过就直接复用(见 bitmapCache)。
@@ -848,6 +924,7 @@ final class MenuBarScrollingLabel: NSView {
             built = cached.main
             fillBuilt = cached.fill
             secondaryBuilt = cached.secondary
+            secondaryFillBuilt = cached.secondaryFill
             iconBase = cached.icon?.base
             iconFill = cached.icon?.fill
         }
@@ -872,6 +949,12 @@ final class MenuBarScrollingLabel: NSView {
                     text: secondary, color: color, scale: scale,
                     font: MenuBarMarqueeRenderer.doubleRowSecondaryFont, exactBox: true,
                     translation: plan.secondaryKind == .translation)
+                if plan.secondaryFillPath != nil {
+                    secondaryFillBuilt = MenuBarMarqueeRenderer.prepare(
+                        text: secondary, color: karaokeFillColor, scale: scale,
+                        font: MenuBarMarqueeRenderer.doubleRowSecondaryFont, exactBox: true,
+                        translation: false)
+                }
             }
             // 图标跟歌词共用**同两个颜色**(未唱到的 / 已唱到的),所以它跟旁边的字永远
             // 是一套配色 —— 深浅色菜单栏、菜单反白、用户自定义色三件事一次都不用另写。
@@ -887,6 +970,7 @@ final class MenuBarScrollingLabel: NSView {
             bitmapCache.insert(
                 (inputs, BuiltBitmaps(
                     main: main, fill: fillBuilt, secondary: secondaryBuilt,
+                    secondaryFill: secondaryFillBuilt,
                     icon: iconBase.flatMap { b in iconFill.map { f in (base: b, fill: f) } })),
                 at: 0)
             if bitmapCache.count > Self.bitmapCacheLimit { bitmapCache.removeLast() }
@@ -923,14 +1007,25 @@ final class MenuBarScrollingLabel: NSView {
             fillTextLayer.painter = nil
         }
         preparedSecondary = secondaryBuilt
+        preparedSecondaryFill = secondaryFillBuilt
         if let secondaryBuilt {
             secondaryTextLayer.painter = secondaryBuilt.paint
             secondaryTextLayer.contentsScale = secondaryBuilt.scale
             secondaryTextLayer.bounds = CGRect(x: 0, y: 0, width: secondaryBuilt.textWidth,
                                                height: secondaryBuilt.pointHeight)
             secondaryTextLayer.opacity = MenuBarLyricRows.secondaryOpacity(for: plan.secondaryKind)
+            if let secondaryFillBuilt {
+                secondaryFillTextLayer.painter = secondaryFillBuilt.paint
+                secondaryFillTextLayer.contentsScale = secondaryFillBuilt.scale
+                secondaryFillTextLayer.bounds = CGRect(x: 0, y: 0, width: secondaryFillBuilt.textWidth,
+                                                       height: secondaryFillBuilt.pointHeight)
+                secondaryFillClipLayer.bounds.size.height = secondaryFillBuilt.pointHeight
+            } else {
+                secondaryFillTextLayer.painter = nil
+            }
         } else {
             secondaryTextLayer.painter = nil
+            secondaryFillTextLayer.painter = nil
         }
         // 副行的横向落点 / 渐隐在 layout() 里按最新格宽摆(下面 needsLayout = true 会带到)。
         if let iconBase, let iconFill {
@@ -1204,6 +1299,126 @@ final class MenuBarScrollingLabel: NSView {
                     on: baseClipLayer, key: Self.baseBoundsAnimationKey)
         } else {
             // 暂停 / 已唱完:静止停在此刻该有的边界。
+            setBoundary(MenuBarMarquee.karaokeFillX(atMs: nowMs, path: path))
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: - 副行跟唱滚动与逐字染色(`trackAboveLyrics` 模式)
+
+    private func applySecondaryScroll() {
+        secondaryContentLayer.removeAnimation(forKey: Self.secondaryScrollAnimationKey)
+        guard let plan, let built = preparedSecondary,
+              plan.secondaryKind == .trackAboveLyrics else { return }
+        let maxOffset = built.textWidth - plan.windowWidth
+        guard maxOffset > 0.5 else { return }
+        if let reading = plan.secondaryFollowPath {
+            let path = MenuBarMarquee.followScrollPath(
+                reading: reading, windowWidth: plan.windowWidth, textWidth: built.textWidth)
+            guard !path.isEmpty else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            func rest(at offset: CGFloat) {
+                secondaryContentLayer.position = CGPoint(x: -offset, y: 0)
+            }
+            guard let clock = karaokeClock else {
+                rest(at: 0)
+                return
+            }
+            let nowMs = clock.positionMs()
+            if clock.playing, clock.rate > 0,
+               let frames = MenuBarMarquee.followScrollKeyframes(path: path, nowMs: nowMs, rate: clock.rate) {
+                rest(at: frames.widths.last ?? 0)
+                let animation = CAKeyframeAnimation(keyPath: "position.x")
+                animation.values = frames.widths.map { NSNumber(value: Double(-$0)) }
+                animation.keyTimes = frames.keyTimes.map { NSNumber(value: $0) }
+                animation.calculationMode = .linear
+                animation.duration = frames.duration
+                animation.beginTime = secondaryContentLayer.convertTime(CACurrentMediaTime(), from: nil)
+                animation.isRemovedOnCompletion = false
+                animation.fillMode = .forwards
+                MenuBarAnimation.capped(animation, fps: MenuBarAnimation.scrollFPS)
+                secondaryContentLayer.add(animation, forKey: Self.secondaryScrollAnimationKey)
+            } else {
+                rest(at: MenuBarMarquee.followScrollOffset(atMs: nowMs, path: path))
+            }
+            return
+        }
+        guard let pacing = plan.secondaryPacing,
+              let frames = MenuBarMarquee.scrollKeyframes(
+                maxOffset: maxOffset,
+                pointsPerSecond: pacing.pointsPerSecond,
+                headHoldSeconds: pacing.headHoldSeconds,
+                tailHoldSeconds: pacing.tailHoldSeconds) else { return }
+        let animation = CAKeyframeAnimation(keyPath: "position.x")
+        animation.values = frames.offsets.map { NSNumber(value: Double(-$0)) }
+        animation.keyTimes = frames.keyTimes.map { NSNumber(value: $0) }
+        animation.calculationMode = .linear
+        animation.duration = frames.duration
+        animation.repeatCount = .infinity
+        animation.isRemovedOnCompletion = false
+        MenuBarAnimation.capped(animation, fps: MenuBarAnimation.scrollFPS)
+        secondaryContentLayer.add(animation, forKey: Self.secondaryScrollAnimationKey)
+    }
+
+    private func applySecondaryKaraokeFill() {
+        secondaryFillClipLayer.removeAnimation(forKey: Self.secondaryFillAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBasePositionAnimationKey)
+        secondaryBaseClipLayer.removeAnimation(forKey: Self.secondaryBaseBoundsAnimationKey)
+        let textWidth = preparedSecondary?.textWidth ?? 0
+        let height = preparedSecondary?.pointHeight
+            ?? MenuBarMarqueeRenderer.boxHeight(for: MenuBarMarqueeRenderer.doubleRowSecondaryFont)
+        func baseRect(_ boundary: CGFloat) -> CGRect {
+            CGRect(x: min(boundary, textWidth), y: 0,
+                   width: max(0, textWidth - boundary), height: height)
+        }
+        func setBoundary(_ boundary: CGFloat) {
+            secondaryFillClipLayer.bounds = CGRect(x: 0, y: 0, width: max(0, boundary), height: height)
+            secondaryBaseClipLayer.position = CGPoint(x: min(boundary, textWidth), y: 0)
+            secondaryBaseClipLayer.bounds = baseRect(boundary)
+        }
+        guard let plan, let path = plan.secondaryFillPath, !path.isEmpty,
+              preparedSecondary != nil, preparedSecondaryFill != nil,
+              !highlighted, let clock = karaokeClock else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            secondaryFillClipLayer.isHidden = true
+            setBoundary(0)
+            CATransaction.commit()
+            return
+        }
+        let nowMs = clock.positionMs()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        secondaryFillClipLayer.isHidden = false
+        if clock.playing, clock.rate > 0,
+           let frames = MenuBarMarquee.karaokeFillKeyframes(path: path, nowMs: nowMs, rate: clock.rate) {
+            setBoundary(frames.widths.last ?? 0)
+            let keyTimes = frames.keyTimes.map { NSNumber(value: $0) }
+            let start = secondaryFillClipLayer.convertTime(CACurrentMediaTime(), from: nil)
+            func install(_ keyPath: String, _ values: [Any], on layer: CALayer, key: String) {
+                let animation = CAKeyframeAnimation(keyPath: keyPath)
+                animation.values = values
+                animation.keyTimes = keyTimes
+                animation.calculationMode = .linear
+                animation.duration = frames.duration
+                animation.beginTime = start
+                animation.isRemovedOnCompletion = false
+                animation.fillMode = .forwards
+                MenuBarAnimation.capped(animation, fps: MenuBarAnimation.decorativeFPS)
+                layer.add(animation, forKey: key)
+            }
+            install("bounds.size.width",
+                    frames.widths.map { NSNumber(value: Double($0)) },
+                    on: secondaryFillClipLayer, key: Self.secondaryFillAnimationKey)
+            install("position.x",
+                    frames.widths.map { NSNumber(value: Double(min($0, textWidth))) },
+                    on: secondaryBaseClipLayer, key: Self.secondaryBasePositionAnimationKey)
+            install("bounds",
+                    frames.widths.map { NSValue(rect: baseRect($0)) },
+                    on: secondaryBaseClipLayer, key: Self.secondaryBaseBoundsAnimationKey)
+        } else {
             setBoundary(MenuBarMarquee.karaokeFillX(atMs: nowMs, path: path))
         }
         CATransaction.commit()

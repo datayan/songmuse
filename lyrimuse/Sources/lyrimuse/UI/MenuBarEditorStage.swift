@@ -474,6 +474,7 @@ enum MenuBarStyleDefaults {
         // 「行为」浮层(从「布局」拆出来)
         settings.menuBarHoverShowsControls = AppSettings.defaultMenuBarHoverShowsControls
         settings.menuBarShowsTitleWhenNoLyrics = AppSettings.defaultMenuBarShowsTitleWhenNoLyrics
+        settings.menuBarShowsAlbumCover = false
     }
 }
 
@@ -490,6 +491,8 @@ struct MenuBarLayoutRows: View {
             MenuBarWidthModeRow()
             CardDivider()
             MenuBarSecondaryLineRow()
+            CardDivider()
+            MenuBarAlbumCoverRow()
             CardDivider()
             MenuBarLyricsIconRow()
         }
@@ -705,6 +708,23 @@ struct MenuBarSecondaryLineRow: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .fixedSize()
+        }
+    }
+}
+
+/// 菜单栏可选显示当前曲目专辑封面缩略图(位于左侧,圆角 18×18pt)。
+struct MenuBarAlbumCoverRow: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        SettingsRow(
+            icon: "photo",
+            title: L10n.t("Show Album Cover"),
+            help: L10n.t("Show the current track's album cover on the left side of the menu bar item.")
+        ) {
+            Toggle("", isOn: $settings.menuBarShowsAlbumCover)
+                .labelsHidden()
+                .toggleStyle(.switch)
         }
     }
 }

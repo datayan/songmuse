@@ -237,6 +237,20 @@ final class MenuBarStatusItem: NSObject {
         // 必须走 refresh()。下一句文本只在副行选「下一句」时有用,其余档位到 present() 是同参数空操作。
         settings.$menuBarSecondaryLine.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
+        settings.$menuBarShowsAlbumCover.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
+        coordinator.$artworkImage.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                if AppSettings.shared.menuBarShowsAlbumCover { self?.scheduleRefresh() }
+            }.store(in: &cancellables)
+        coordinator.$highResArtworkImage.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                if AppSettings.shared.menuBarShowsAlbumCover { self?.scheduleRefresh() }
+            }.store(in: &cancellables)
+        coordinator.$displayTitle.dropFirst().removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
+        coordinator.$displayArtist.dropFirst().removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
         coordinator.$menuBarLyrics.map(\.nextText).dropFirst().removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
         coordinator.$menuBarSongRowWidth.dropFirst().removeDuplicates().receive(on: RunLoop.main)
@@ -389,6 +403,16 @@ final class MenuBarStatusItem: NSObject {
                                                position: position)
     }
 
+    private func activeAlbumCover() -> NSImage? {
+        guard AppSettings.shared.menuBarShowsAlbumCover else { return nil }
+        let coordinator = PlaybackCoordinator.shared
+        return coordinator.highResArtworkImage ?? coordinator.artworkImage
+    }
+
+    private func activeAlbumCoverReservedWidth() -> CGFloat {
+        MenuBarScrollingLabel.albumCoverReservedWidth(showing: activeAlbumCover() != nil)
+    }
+
     /// 菜单栏此刻显示的那一句是不是就是 currentLine —— 光比文字不够:副歌里相邻两行**同词不同时**,
     /// 提前量那几秒里显示的已经是下一句(compactLine),文字却跟刚唱完的 currentLine 一模一样,拿后者的
     /// 逐字时间轴去染,新句子一出场就是整句强调色、开唱时又退回去重染。按首词时间戳认是不是同一行。
@@ -421,6 +445,29 @@ final class MenuBarStatusItem: NSObject {
               line.plainText == text, displayedLineIsCurrent(line) else { return nil }
         let path = MenuBarMarquee.followReadingPath(
             words: words, wordEndXs: MenuBarMarqueeRenderer.wordEndXs(for: words, font: rowState.mainFont))
+        return path.isEmpty ? nil : path
+    }
+
+    /// `trackAboveLyrics` 模式下副行(第 2 行)的逐字填色路径,字体使用 `doubleRowSecondaryFont`。
+    private func secondaryKaraokeFillPath(for text: String) -> [MenuBarMarquee.KaraokeFillPoint]? {
+        guard AppSettings.shared.menuBarLyricsKaraoke else { return nil }
+        guard let line = PlaybackCoordinator.shared.menuBarLyrics.line,
+              let words = line.words, !words.isEmpty,
+              line.plainText == text, displayedLineIsCurrent(line) else { return nil }
+        let path = MenuBarMarquee.karaokeFillPath(
+            words: words,
+            wordEndXs: MenuBarMarqueeRenderer.wordEndXs(for: words, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont))
+        return path.isEmpty ? nil : path
+    }
+
+    /// `trackAboveLyrics` 模式下副行(第 2 行)的跟唱滚动路径。
+    private func secondaryFollowReadingPath(for text: String) -> [MenuBarMarquee.KaraokeFillPoint]? {
+        guard let line = PlaybackCoordinator.shared.menuBarLyrics.line,
+              let words = line.words, !words.isEmpty,
+              line.plainText == text, displayedLineIsCurrent(line) else { return nil }
+        let path = MenuBarMarquee.followReadingPath(
+            words: words,
+            wordEndXs: MenuBarMarqueeRenderer.wordEndXs(for: words, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont))
         return path.isEmpty ? nil : path
     }
 
@@ -1072,14 +1119,18 @@ final class MenuBarStatusItem: NSObject {
     private func currentLyricsSlot() -> CGRect? {
         guard let item = statusItem, let button = item.button else { return nil }
         let icon = lyricsIconBadge()
+        let coverReserved = activeAlbumCoverReservedWidth()
+        let iconReserved = MenuBarProgressIcon.reservedWidth(for: icon?.style)
+        let totalLeadingReserved = coverReserved + (icon?.position == .leading ? iconReserved : 0)
         guard let slot = MenuBarHoverControls.lyricsSlot(
             buttonWidth: button.bounds.width,
             contentWidth: item.length - Self.lyricsSlotPadding,
-            reservedIconWidth: MenuBarProgressIcon.reservedWidth(for: icon?.style),
-            iconLeading: icon?.position == .leading)
+            reservedIconWidth: coverReserved + iconReserved,
+            iconLeading: totalLeadingReserved > 0)
         else { return nil }
         // 纵向给满:22pt 高的菜单栏里再按行高抠掉上下各 2pt,只会让人觉得"边上点不中"。
-        return CGRect(x: slot.x, y: button.bounds.minY,
+        return CGRect(x: (coverReserved + (icon?.position == .leading ? iconReserved : 0)).rounded(.up),
+                      y: button.bounds.minY,
                       width: slot.width, height: button.bounds.height)
     }
 
@@ -1220,34 +1271,39 @@ final class MenuBarStatusItem: NSObject {
         // 压根没有可显示的行(整首没歌词 / 还在搜)时按开关用歌名占槽,不塌回图标 ——
         // 判据与三条边界(暂停不占宽 / 广告不显示 / 没歌名不兜底)都在 Core 的 MenuBarSlotPolicy.displayText,
         // 这里只消费。nil = 照旧收回图标。歌词旁那枚图标开着时兜底文字不带 ♪ 前缀(理由见那个函数)。
-        let isTrackMode = (secondaryKind == .trackAboveLyrics || secondaryKind == .trackBelowLyrics)
-        let rawTrackTitle = coordinator.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trackTitle = rawTrackTitle.isEmpty ? "" : rawTrackTitle.localizedCapitalized
-        let hasLyrics = !lyricText.isEmpty
+        let isTrackMode = secondaryKind.isTrackMode
+        let trackTitle = LyricSecondaryLine.formattedTrackLabel(
+            title: coordinator.displayTitle,
+            artist: coordinator.displayArtist)
+        let hasLyrics = line != nil
+        let isInterlude = !hasLyrics && coordinator.menuBarLyrics.compactPlaceholder
+        let albumCover = activeAlbumCover()
+        let coverReserved = MenuBarScrollingLabel.albumCoverReservedWidth(showing: albumCover != nil)
+        // 只有在“无歌词且非间奏”时才触发“仅显示歌名 - 歌手(单行、自适应、不滚动)”。
+        let trackOnlyFallback = isTrackMode && !hasLyrics && !isInterlude && !trackTitle.isEmpty
         let mainInputText: String = {
-            if isTrackMode && !hasLyrics && !trackTitle.isEmpty {
-                return trackTitle
-            }
-            if secondaryKind == .trackAboveLyrics && !trackTitle.isEmpty {
-                return trackTitle
-            }
+            if trackOnlyFallback { return trackTitle }
+            if secondaryKind == .trackAboveLyrics && !trackTitle.isEmpty { return trackTitle }
             return lyricText
         }()
-        let display = MenuBarSlotPolicy.displayText(
-            lyricText: mainInputText, title: trackTitle,
-            isPlaying: coordinator.isPlayingNow, isAdBreak: coordinator.isCurrentTrackAdBreak,
-            showsTitleWhenNoLyrics: settings.menuBarShowsTitleWhenNoLyrics,
-            placeholderGlyph: MenuBarMarqueeRenderer.placeholderGlyph,
-            iconBesideLyrics: settings.menuBarLyricsIconPosition != .off)
+        let display: (text: String, isFallback: Bool)? = {
+            if trackOnlyFallback {
+                guard coordinator.isPlayingNow, !coordinator.isCurrentTrackAdBreak else { return nil }
+                return (text: trackTitle, isFallback: false)
+            }
+            return MenuBarSlotPolicy.displayText(
+                lyricText: mainInputText, title: trackTitle,
+                isPlaying: coordinator.isPlayingNow, isAdBreak: coordinator.isCurrentTrackAdBreak,
+                showsTitleWhenNoLyrics: settings.menuBarShowsTitleWhenNoLyrics,
+                placeholderGlyph: MenuBarMarqueeRenderer.placeholderGlyph,
+                iconBesideLyrics: settings.menuBarLyricsIconPosition != .off)
+        }()
         let text = display?.text ?? ""
         titleFallbackActive = display?.isFallback ?? false
-        // 「♪ 歌名」兜底不是歌词句,没有副行可言,照旧按单行(13pt)画。
-        let twoRows = secondaryKind.showsSecondaryRow && !titleFallbackActive && (!isTrackMode || hasLyrics)
-        // 兜底文字不是歌词句,没有"这一句会显示多久"可言:配速走固定速度那条既有退路。
-        let dwell: Double? = titleFallbackActive ? nil
+        // 「♪ 歌名」兜底或仅显示歌名 - 歌手时,没有副行,按单行(13pt)画。
+        let twoRows = secondaryKind.showsSecondaryRow && !titleFallbackActive && !trackOnlyFallback
+        let dwell: Double? = (titleFallbackActive || trackOnlyFallback) ? nil
             : (twoRows ? coordinator.menuBarLyrics.lineDwellSeconds : coordinator.menuBarLyrics.compactDwellSeconds)
-        // 提前量窗口里这一句已经显示、但还没开唱(所以也还没染色)——滚动得等它走完才准起步,
-        // 否则表现就是"还没染色就已经在滚"。双排取的是正在唱的那一句,出现即开唱,恒 0。
         let leadIn = twoRows ? 0 : coordinator.menuBarLyrics.compactLeadInSeconds
         let computedSecondaryText: String? = {
             guard twoRows else { return nil }
@@ -1265,17 +1321,9 @@ final class MenuBarStatusItem: NSObject {
             secondaryText: computedSecondaryText,
             mainFont: MenuBarMarqueeRenderer.mainFont(for: text, twoRows: twoRows))
         let lyricsActive = display != nil
-        // 占位态(「♪ 歌名」兜底 / 间奏 ♪)按**即将到来的那一句**定宽。
-        // 判据见 `upcomingLineSlotWidth`;非占位态恒 0,对正常歌词句零影响。
         let placeholderNow = titleFallbackActive || MenuBarMarqueeRenderer.isPlaceholder(text)
         let upcomingW = upcomingLineSlotWidth(isPlaceholder: placeholderNow)
 
-        // 没开菜单栏歌词 / 没在播放 / 当前句为空:收回小图标槽。槽宽 = 当前图标款式的
-        // 图宽 + 系统内边距,跟歌词态同一套"出生就带显式宽度"规则(
-        // variableLength + 图片事后设 = 踩"出生后不重排",收不回去留大缺口)。
-        //
-        // 收缩观察窗只给"开关开着但此刻没词"(歌词间隙/暂停/广告,常在 1~2s 内结束);
-        // 用户手动关开关是明确意图,立刻缩回(仍受重建静默节流保护)。
         guard settings.showLyricsInMenuBar, lyricsActive else {
             let iconWidth = MenuBarIconStyle.cachedImage(for: settings.menuBarIconStyle).size.width
             present(class: "icon", length: iconWidth + Self.fixedSlotPadding,
@@ -1284,57 +1332,71 @@ final class MenuBarStatusItem: NSObject {
             }
             return
         }
-        // "装得下还是要滚"这个判定跟设置页那条预览共用同一个函数,两边不可能漂 ——
-        // 见 MenuBarMarqueeRenderer.Presentation。
-        let isTrackTitleOnMain = (secondaryKind == .trackAboveLyrics && !trackTitle.isEmpty) || (isTrackMode && !hasLyrics && !trackTitle.isEmpty)
+        // `trackAboveLyrics`、`trackOnlyFallback` 与 `titleFallbackActive` 的主行是歌名 - 歌手:不滚动,宽度自适应文字。
+        let isTrackTitleOnMain = !trackTitle.isEmpty && (
+            trackOnlyFallback
+            || titleFallbackActive
+            || (secondaryKind == .trackAboveLyrics && twoRows)
+        )
+        let trackMaxCap: CGFloat = 600
+        let mainTrackW = isTrackTitleOnMain ? ceil(MenuBarMarqueeRenderer.width(of: text, font: rowState.mainFont)) + 2 : 0
+        let secondaryTrackW = (secondaryKind == .trackBelowLyrics && twoRows && !trackTitle.isEmpty)
+            ? ceil(MenuBarMarqueeRenderer.width(of: trackTitle, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont)) + 2 : 0
+        let effectiveMaxWidth: CGFloat = {
+            let base = settings.menuBarLyricsWidth
+            let neededTrackW = max(mainTrackW, secondaryTrackW)
+            return neededTrackW > 0 ? max(base, min(trackMaxCap, neededTrackW)) : base
+        }()
+        let secondaryLyricFill: [MenuBarMarquee.KaraokeFillPoint]? = (secondaryKind == .trackAboveLyrics && twoRows && hasLyrics)
+            ? secondaryKaraokeFillPath(for: lyricText) : nil
+        let secondaryLyricFollow: [MenuBarMarquee.KaraokeFillPoint]? = (secondaryKind == .trackAboveLyrics && twoRows && hasLyrics)
+            ? secondaryFollowReadingPath(for: lyricText) : nil
         switch MenuBarMarqueeRenderer.presentation(
             for: text,
-            windowWidth: isTrackTitleOnMain ? max(settings.menuBarLyricsWidth, ceil(text.size(withAttributes: [.font: rowState.mainFont]).width)) : settings.menuBarLyricsWidth,
+            windowWidth: isTrackTitleOnMain ? effectiveMaxWidth : effectiveMaxWidth,
             dwellSeconds: isTrackTitleOnMain ? nil : dwell,
             leadInSeconds: leadIn,
             widthMode: isTrackTitleOnMain ? .adaptive : settings.menuBarLyricsWidthMode,
             font: rowState.mainFont
         ) {
         case .text(let visible):
-            // 自适应态:槽宽跟着这一句的文字宽走 —— 每次变宽都是一次重建
-            // (macOS 26 下这是唯一能让邻居让位的做法,见 present 头注)。
-            //
-            // visible != text 只发生在 windowWidth<=0 的截断退化路径 —— 那里既不染色也不
-            // 画图标(格子小到画不出来),所以 icon 直接跟着这个条件取 nil,槽宽自然也不会
-            // 白让出一块空地。
             let icon = visible == text ? lyricsIconBadge() : nil
-            let reserved = MenuBarProgressIcon.reservedWidth(for: icon?.style)
+            let reserved = MenuBarProgressIcon.reservedWidth(for: icon?.style) + coverReserved
             let mainW = MenuBarMarqueeRenderer.width(of: visible, font: rowState.mainFont)
-            // 双排:格宽取两行里宽的那个(副行比主行宽是常态 —— 译文往往更长),上限仍是「最大宽度」;
-            // 超过上限的副行在格里尾部渐隐。单行:就是主行宽,跟改动前逐点相同。
             let secondaryW = rowState.secondaryText.map {
                 MenuBarMarqueeRenderer.width(of: $0, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont,
                                              translation: secondaryKind == .translation)
             } ?? 0
-            // 副行是「下一句」时不许它撑宽槽位,译文 / 罗马音照旧撑 —— 取舍见 `MenuBarSlotPolicy.naturalWidth`,
-            // 设置页预览调的是同一个函数。装不下就走尾部渐隐,那条路本来就有。
-            let naturalW = MenuBarSlotPolicy.naturalWidth(
-                mainWidth: mainW, secondaryWidth: secondaryW, twoRows: rowState.twoRows,
-                secondaryKind: secondaryKind, maxWidth: settings.menuBarLyricsWidth)
-            // 槽宽从整首定的起步宽度起(不超过「最大宽度」),比它宽的句子照旧撑宽:槽宽每变一次都要等静默窗才重建,
-            // 等的时候新的一句画在旧槽里就会滚(见 present 头注)。按宽度断句开着时起步宽度是整首最宽的一行,一首之内
-            // 不变;没开时是 `MenuBarSlotPolicy.songRowQuantile` 那一行。
-            let songW = coordinator.menuBarSongRowWidth.map { max(naturalW, min(settings.menuBarLyricsWidth, $0)) } ?? naturalW
-            // 占位态给槽宽兜个底:让它现在就有即将到来那一句要的宽度,那一句出现时几何
-            // 已经到位、不必再改一次。判据是 Core 的纯函数(有 selftest),这里只喂数 ——
-            // "下一句"怎么量在 `upcomingLineSlotWidth`,"该不该用它"在 `MenuBarSlotPolicy.slotWidth`。
+            let naturalW: CGFloat = {
+                if secondaryKind == .trackAboveLyrics && twoRows {
+                    return min(effectiveMaxWidth, max(mainW, min(settings.menuBarLyricsWidth, secondaryW)))
+                }
+                if secondaryKind == .trackBelowLyrics && twoRows {
+                    return min(effectiveMaxWidth, max(mainW, secondaryW))
+                }
+                return MenuBarSlotPolicy.naturalWidth(
+                    mainWidth: mainW, secondaryWidth: secondaryW, twoRows: rowState.twoRows,
+                    secondaryKind: secondaryKind, maxWidth: effectiveMaxWidth)
+            }()
+            let songW: CGFloat = trackOnlyFallback
+                ? naturalW
+                : (coordinator.menuBarSongRowWidth.map { max(naturalW, min(effectiveMaxWidth, $0)) } ?? naturalW)
             let textW = MenuBarSlotPolicy.slotWidth(
                 naturalWidth: songW, upcomingWidth: upcomingW,
-                isPlaceholder: placeholderNow, maxWidth: settings.menuBarLyricsWidth)
-            // 同一首歌内只涨不缩(用户要「不能跳来跳去」)。判据、代价与
-            // "为什么是换歌而不是换行重置"都在 MenuBarSlotFloor 的声明处。
-            // 只套在**自适应**这条(.text)分支上:.fixed 那条的槽宽本来就是常量。
+                isPlaceholder: placeholderNow, maxWidth: effectiveMaxWidth)
+            let secondaryLyricPacing: MenuBarMarquee.ScrollPacing? = {
+                guard secondaryKind == .trackAboveLyrics, twoRows, hasLyrics,
+                      let sec = rowState.secondaryText,
+                      case .fixed(_, _, let p) = MenuBarMarqueeRenderer.presentation(
+                        for: sec, windowWidth: textW, dwellSeconds: dwell, leadInSeconds: 0,
+                        widthMode: .fixed, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont)
+                else { return nil }
+                return p
+            }()
             let naturalSlotW = textW + reserved + Self.lyricsSlotPadding
             let w = slotFloor.width(
                 target: naturalSlotW,
                 trackKey: coordinator.title + "\u{1F}" + coordinator.artist)
-            // 地板到底有没有在撑着 —— 差值就是槽里多出来的那块空白(用户圈图问
-            // 「这里那么大区域空着干什么?」)。只记宽度,不记歌词正文。
             if w != naturalSlotW {
                 logger.debug("""
                     slot floor holding: natural=\(naturalSlotW, privacy: .public) \
@@ -1342,22 +1404,19 @@ final class MenuBarStatusItem: NSObject {
                     secondary=\(secondaryW, privacy: .public)
                     """)
             }
-            // 换歌重置那一刻的目标同样"还不作数" —— 理由见 MenuBarSlotFloor.didResetOnLastCall。
             let provisional = placeholderNow || slotFloor.didResetOnLastCall
-            let fillPath = visible == text ? karaokeFillPath(for: text) : nil
-            if fillPath != nil || icon != nil || rowState.twoRows {
-                // 逐字染色画不进 button.title(那条路是 AppKit 自绘的单色文字,没有图层
-                // 可以叠强调色) —— 改走图层渲染,窗口宽就取文字自身宽:槽宽公式跟上面
-                // 完全一致,footprint 逐像素不变,只是画的人从按钮换成了 scrollingLabel。
-                // **进度图标也走这条岔路**,理由一模一样:一枚要按进度
-                // 半染色的图标同样塞不进 button.title/image 那条 AppKit 自绘的路。
-                // **双排也走**:button.title 只能画一行。
+            let fillPath = (visible == text && !isTrackTitleOnMain) ? karaokeFillPath(for: text) : nil
+            if fillPath != nil || icon != nil || rowState.twoRows || albumCover != nil || trackOnlyFallback {
                 present(class: "text", length: w, collapseDelay: 0,
                         dwellSeconds: dwell, targetIsProvisional: provisional,
                         interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                     showFixedWidth($0, text: text, windowWidth: textW,
                                    pacing: nil, fillPath: fillPath, icon: icon,
-                                   gapWindow: gapWindow(for: text))
+                                   gapWindow: gapWindow(for: text),
+                                   secondaryFillPath: secondaryLyricFill,
+                                   secondaryFollowPath: secondaryLyricFollow,
+                                   secondaryPacing: secondaryLyricPacing,
+                                   albumCover: albumCover)
                 }
             } else {
                 present(class: "text", length: w, collapseDelay: 0,
@@ -1368,14 +1427,19 @@ final class MenuBarStatusItem: NSObject {
             }
         case .fixed(let lineText, let windowWidth, let pacing):
             let icon = lyricsIconBadge()
-            let slotWidth = windowWidth + MenuBarProgressIcon.reservedWidth(for: icon?.style)
+            let finalWindowWidth = max(windowWidth, secondaryTrackW > 0 ? min(trackMaxCap, secondaryTrackW) : 0)
+            let slotWidth = finalWindowWidth + MenuBarProgressIcon.reservedWidth(for: icon?.style) + coverReserved
             present(class: "fixed", length: slotWidth + Self.lyricsSlotPadding, collapseDelay: 0,
                     dwellSeconds: dwell,
                     interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
-                showFixedWidth($0, text: lineText, windowWidth: windowWidth, pacing: pacing,
+                showFixedWidth($0, text: lineText, windowWidth: finalWindowWidth, pacing: pacing,
                                fillPath: karaokeFillPath(for: lineText),
                                followPath: followReadingPath(for: lineText), icon: icon,
-                               gapWindow: gapWindow(for: lineText))
+                               gapWindow: gapWindow(for: lineText),
+                               secondaryFillPath: secondaryLyricFill,
+                               secondaryFollowPath: secondaryLyricFollow,
+                               secondaryPacing: nil,
+                               albumCover: albumCover)
             }
         }
     }
@@ -1452,41 +1516,50 @@ final class MenuBarStatusItem: NSObject {
 
     /// 此刻这个歌词槽里文字能用的宽:当前槽宽扣掉内边距和图标那一块(`renderInterimLyrics`、`flashHint` 共用)。
     private func usableLyricsWidth(_ item: NSStatusItem, icon: MenuBarScrollingLabel.IconBadge?) -> CGFloat {
-        item.length - Self.lyricsSlotPadding - MenuBarProgressIcon.reservedWidth(for: icon?.style)
+        item.length - Self.lyricsSlotPadding - MenuBarProgressIcon.reservedWidth(for: icon?.style) - activeAlbumCoverReservedWidth()
     }
 
     private func renderInterimLyrics(_ button: NSStatusBarButton, text: String) {
         guard displayClass == "text" || displayClass == "fixed", let item = statusItem else { return }
-        // 图标占的那一块要先扣掉:item.length 是**当前**(还没让改的)槽宽,歌词能用的只有
-        // 剩下那截。扣错的方向是安全的那一侧 —— 用户刚打开这个开关时当前槽还没让出图标的
-        // 位置,这里扣了之后歌词只是画窄一点点,总比画出格子外压到邻居头上强。
         let icon = lyricsIconBadge()
         let usable = usableLyricsWidth(item, icon: icon)
         guard usable > 0 else { return }
-        // widthMode 固定传 .fixed:过渡期间槽宽就是钉死的(它正是"还没让改"的那个宽),
-        // 按固定宽语义排版;等重建后 refresh 会按用户真实的模式/宽度重画。
-        // 双排 / 单行的配速与提前量口径跟 refresh() 那段一致(currentLine 那套 vs compactLine 那套),
-        // 字体也读同一份 rowState —— 过渡渲染画的是同一句。
         let coordinator = PlaybackCoordinator.shared
+        let albumCover = activeAlbumCover()
         let dwell: Double? = titleFallbackActive ? nil
             : (rowState.twoRows ? coordinator.menuBarLyrics.lineDwellSeconds : coordinator.menuBarLyrics.compactDwellSeconds)
+        let secFill = (rowState.kind == .trackAboveLyrics && rowState.twoRows)
+            ? rowState.secondaryText.flatMap { secondaryKaraokeFillPath(for: $0) } : nil
+        let secFollow = (rowState.kind == .trackAboveLyrics && rowState.twoRows)
+            ? rowState.secondaryText.flatMap { secondaryFollowReadingPath(for: $0) } : nil
+        let secPacing: MenuBarMarquee.ScrollPacing? = {
+            guard rowState.kind == .trackAboveLyrics, rowState.twoRows,
+                  let sec = rowState.secondaryText,
+                  case .fixed(_, _, let p) = MenuBarMarqueeRenderer.presentation(
+                    for: sec, windowWidth: usable, dwellSeconds: dwell, leadInSeconds: 0,
+                    widthMode: .fixed, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont)
+            else { return nil }
+            return p
+        }()
+        let isTrackTitleOnMain = rowState.kind == .trackAboveLyrics
         switch MenuBarMarqueeRenderer.presentation(
             for: text, windowWidth: usable,
-            dwellSeconds: dwell,
-            // 过渡渲染画的是同一句,提前量口径也必须同一份 —— 这里给 0 的话,几何推迟期间
-            // (自适应模式下逐句都有,最多 3s)那一句又会在开唱前先滚起来。双排取正在唱的那一句,恒 0。
+            dwellSeconds: isTrackTitleOnMain ? nil : dwell,
             leadInSeconds: rowState.twoRows ? 0 : coordinator.menuBarLyrics.compactLeadInSeconds,
             widthMode: .fixed, font: rowState.mainFont
         ) {
         case .text(let visible):
             showStaticText(button, visible: visible, full: text)
         case .fixed(let lineText, let win, let pacing):
-            // 过渡渲染同样带上填色和图标 —— 自适应模式逐句都有一段几何推迟窗(最多 3s),
-            // 不带的话每句开头 3 秒都没有染色/没有图标,槽宽落地那一刻才突然冒出来。
-            showFixedWidth(button, text: lineText, windowWidth: win, pacing: pacing,
-                           fillPath: karaokeFillPath(for: lineText),
-                           followPath: followReadingPath(for: lineText), icon: icon,
-                           gapWindow: gapWindow(for: lineText))
+            showFixedWidth(button, text: lineText, windowWidth: win, pacing: isTrackTitleOnMain ? nil : pacing,
+                           fillPath: isTrackTitleOnMain ? nil : karaokeFillPath(for: lineText),
+                           followPath: isTrackTitleOnMain ? nil : followReadingPath(for: lineText),
+                           icon: icon,
+                           gapWindow: gapWindow(for: lineText),
+                           secondaryFillPath: secFill,
+                           secondaryFollowPath: secFollow,
+                           secondaryPacing: secPacing,
+                           albumCover: albumCover)
         }
     }
 
@@ -1568,38 +1641,35 @@ final class MenuBarStatusItem: NSObject {
                                 fillPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
                                 followPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
                                 icon: MenuBarScrollingLabel.IconBadge? = nil,
-                                gapWindow: MenuBarScrollingLabel.GapWindow? = nil) {
+                                gapWindow: MenuBarScrollingLabel.GapWindow? = nil,
+                                secondaryFillPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
+                                secondaryFollowPath: [MenuBarMarquee.KaraokeFillPoint]? = nil,
+                                secondaryPacing: MenuBarMarquee.ScrollPacing? = nil,
+                                albumCover: NSImage? = nil) {
         liveIconView.clear()
-        // 这张**全透明**的占位图是整个固定宽度方案的支点,不是残留:variableLength 的
-        // 状态栏项按 button.image 的尺寸算自己该占多宽。给它一张宽度恒为 windowWidth 的
-        // 空图,这一项的 footprint 就跟内容彻底脱钩了,而且不用去猜系统给状态栏按钮留了
-        // 多少内边距(那是算不出来的,只能让 AppKit 自己算)。
-        // 图本身没有任何像素,画上去什么都看不见,真正的文字在 scrollingLabel 那一层。
-        // 图标占的那一块也算进占位图:这一项的可视内容是"图标 + 间距 + 歌词格"整块,
-        // 占位图要跟它一样宽,才不会在按钮里画偏(槽宽那边加的是同一个数,见 refresh)。
+        let coverReserved = MenuBarScrollingLabel.albumCoverReservedWidth(showing: albumCover != nil)
         button.image = spacerImage(
-            width: windowWidth + MenuBarProgressIcon.reservedWidth(for: icon?.style),
+            width: windowWidth + MenuBarProgressIcon.reservedWidth(for: icon?.style) + coverReserved,
             height: MenuBarMarqueeRenderer.lineHeight)
         button.imagePosition = .imageOnly
         button.title = ""
-        // 双排时 tooltip / 读屏都给两行(副行同样是图层上的字,读屏读不到)。
         let spoken = [text, rowState.secondaryText].compactMap { $0 }.joined(separator: "\n")
         button.toolTip = spoken
-        // 图层上的文字读屏软件读不到,这里显式补上这一行歌词。
         button.setAccessibilityLabel(spoken)
 
         scrollingLabel.frame = button.bounds
         scrollingLabel.present(text: text, windowWidth: windowWidth, pacing: pacing,
                                fillPath: fillPath, followPath: followPath, icon: icon,
                                secondaryText: rowState.secondaryText, secondaryKind: rowState.kind,
-                               gapWindow: gapWindow)
-        // 换句后立刻对一次表,填色 / 跟唱滚动从此刻的真实播放位置起步,不等下一次锚点更新(~2s)。
-        if fillPath != nil || followPath != nil { syncKaraokeClock(force: true) }
-        // 三点那一档没有 fillPath/followPath,上面那条对不到它;它同样要立刻起步,
-        // 否则整段间奏都停在静止帧上,直到下一次锚点更新才开始呼吸。
+                               gapWindow: gapWindow,
+                               secondaryFillPath: secondaryFillPath,
+                               secondaryFollowPath: secondaryFollowPath,
+                               secondaryPacing: secondaryPacing,
+                               albumCover: albumCover)
+        if fillPath != nil || followPath != nil || secondaryFillPath != nil || secondaryFollowPath != nil {
+            syncKaraokeClock(force: true)
+        }
         if gapWindow != nil { syncKaraokeClock(force: true) }
-        // 进度图标同理:重排位图会把裁剪层的几何重设,不立刻对表的话它会停在 0 直到下一次
-        // 锚点更新。force 是因为位置往往一点没变(换句而已),过不了漂移门。
         if icon != nil { syncProgressClock(force: true) }
     }
 

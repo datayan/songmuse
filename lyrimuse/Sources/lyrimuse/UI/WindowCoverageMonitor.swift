@@ -27,7 +27,7 @@ final class WindowCoverageMonitor {
                      NSWindow.didMoveNotification, NSWindow.didResizeNotification,
                      NSWindow.didChangeOcclusionStateNotification] {
             observers.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.recompute() }
+                Task { @MainActor [weak self] in self?.recompute() }
             })
         }
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -35,11 +35,11 @@ final class WindowCoverageMonitor {
         ) { [weak self] _ in
             // 前台 App 刚换,窗口层级这一拍可能还没排好;晚一点再算。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                MainActor.assumeIsolated { self?.recompute() }
+                Task { @MainActor [weak self] in self?.recompute() }
             }
         }
         let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.recompute() }
+            Task { @MainActor [weak self] in self?.recompute() }
         }
         t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)

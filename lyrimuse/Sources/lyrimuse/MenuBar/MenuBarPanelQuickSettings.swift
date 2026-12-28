@@ -477,8 +477,7 @@ struct PanelQuickSettings: View {
             // (副行 09-06、字号 09-03),漏回补。顺序跟设置页一致:「副行」属「布局」组(排几行是版面),
             // 「字号」属「字体」组,排在它下面正好让下面那句「由副行决定」的原因就在上一行。
             secondaryLineRow(selection: $settings.menuBarSecondaryLine)
-            Toggle(L10n.t("Show Album Cover"), isOn: $settings.menuBarShowsAlbumCover)
-                .toggleStyle(.switch)
+            toggleRow(L10n.t("Show Album Cover"), isOn: $settings.menuBarShowsAlbumCover)
             menuBarFontSizeRow
             // **这一整段四行**(宽度模式 / 最大宽度 / 副行 / 字号)改的都是菜单栏那一项占多宽,
             // 而这张面板正锚在那一项上 —— 面板开着期间状态栏项不许重建(见 MenuBarStatusItem.present
@@ -662,9 +661,10 @@ struct PanelQuickSettings: View {
     /// 控件同「风格」「对齐方式」用 `.menu` 下拉,三条理由见 `alignmentRow` 头注(296pt 放不下
     /// 四档分段、分段控件按选中项重量宽度、这个文件已有的宽选项行就是 `.menu`)。
     private func secondaryLineRow(selection: Binding<LyricSecondaryLine>) -> some View {
-        row(L10n.t("副行")) {
+        let options = (target == .surface(.menuBar)) ? LyricSecondaryLine.allCases : LyricSecondaryLine.standardCases
+        return row(L10n.t("副行")) {
             Picker("", selection: selection) {
-                ForEach(LyricSecondaryLine.allCases, id: \.self) { option in
+                ForEach(options, id: \.self) { option in
                     Text(option.displayName).tag(option)
                 }
             }

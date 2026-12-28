@@ -111,6 +111,7 @@
 "Discord 未打开" = "Discord isn't open";
 "GPL-3.0" = "GPL-3.0";
 "GitHub Star 数" = "GitHub stars";
+"Karaoke + Song - Artist" = "Karaoke + Song - Artist";
 "Last.fm 与 Spotify 的连接已于 %@ 过期，Lyrimuse 中也未勾选 Spotify。" = "Last.fm's connection to Spotify expired on %@, and Spotify isn't checked in Lyrimuse either.";
 "Last.fm 仅接受约两周内的记录，更早的记录无法补交" = "Last.fm only accepts scrobbles from about the last two weeks; older ones can't be filled in";
 "Last.fm 已直接连接 Spotify，Lyrimuse 也在记录，保留其中一方即可。" = "Last.fm is connected to Spotify directly, and Lyrimuse is scrobbling Spotify too. Keep just one.";
@@ -143,6 +144,9 @@
 "Scrobble 的播放器" = "Players to Scrobble";
 "Scrobble 规则" = "Scrobble Rules";
 "Server酱" = "ServerChan";
+"Show Album Cover" = "Show Album Cover";
+"Show the current track's album cover on the left side of the menu bar item." = "Show the current track's album cover on the left side of the menu bar item.";
+"Song - Artist + Karaoke" = "Song - Artist + Karaoke";
 "Spotify 上播放的歌曲未记录到 Last.fm" = "Songs played on Spotify aren't being scrobbled";
 "Spotify 专辑页" = "Spotify album page";
 "Spotify 歌手页" = "Spotify artist page";

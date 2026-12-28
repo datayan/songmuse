@@ -30,8 +30,30 @@ public enum LyricSecondaryLine: String, CaseIterable, Sendable {
     case trackAboveLyrics
     case trackBelowLyrics
 
+    /// 菜单栏以外的展示面(灵动岛 / 触控栏)只支持这四档。
+    public static let standardCases: [LyricSecondaryLine] = [.off, .nextLine, .translation, .romanization]
+
     /// 副行那一行到底画不画 —— `.off` 时歌词行回到改动前"一行"的排法,逐像素不变。
     public var showsSecondaryRow: Bool { self != .off }
+
+    /// 菜单栏专属的「歌名 - 歌手 + 卡拉OK」双排模式(上下顺序各一档)。
+    public var isTrackMode: Bool { self == .trackAboveLyrics || self == .trackBelowLyrics }
+
+    /// 歌名与歌手始终按 Title Case 格式化,并用 ` - ` 连接(缺一项时只返回有的那一项)。
+    public static func formattedTrackLabel(title: String, artist: String) -> String {
+        let cleanTitle = titleCase(title)
+        let cleanArtist = titleCase(artist)
+        if !cleanTitle.isEmpty && !cleanArtist.isEmpty {
+            return "\(cleanTitle) - \(cleanArtist)"
+        }
+        return cleanTitle.isEmpty ? cleanArtist : cleanTitle
+    }
+
+    public static func titleCase(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return trimmed.localizedCapitalized
+    }
 
     /// 副行要显示的文字:下一句 / 当前句译文 / 当前句罗马音,首尾空白剔掉、空的算没有(nil)。
     /// 灵动岛(`NotchPlayback.secondaryText`)和菜单栏(`MenuBarStatusItem.refresh`)都调这一份,

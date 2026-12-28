@@ -819,7 +819,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
         </dict>
     </array>
     <key>SUFeedURL</key>
-    <string>https://github.com/Yudaotor/lyrimuse/releases/latest/download/appcast.xml</string>
+    <string>https://github.com/datayan/songmuse/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>xTGKkA2z7gn42F0oyb6Qe4YyL+G/RTsKu5jvvsfytTE=</string>
     <key>SUEnableAutomaticChecks</key>
