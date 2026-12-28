@@ -183,22 +183,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // mainFont(recomputeFonts()) —— 这时如果自定义字体还没注册,NSFontManager 找不到
         // 那个族名,会静默落回系统字体,直到下一次设置变动才纠正过来。见 CustomFontStore 头注。
         _ = CustomFontStore.shared
-        // 「开机启动」默认是开的(见 AppSettings.init),但那处赋值不触发 didSet,系统层面
-        // 并不会因此注册登录项。这里补一次,让默认值真的算数。SMAppService 的注册是幂等的,
-        // 已经注册过再调一次没有副作用;用户手动关掉之后这里读到 false,也不会偷偷再打开。
-        // 顺带清掉旧方案留在 ~/Library/LaunchAgents 的 plist(见 LoginItemManager 头注)。
-        LoginItemManager.shared.syncAtLaunch(enabled: AppSettings.shared.launchAtLoginEnabled)
-        AppSettings.shared.syncLaunchAtLoginFromSystem()
-        // 必须是这个函数的第一件事:AppSettings 在 init 里一次性把所有属性从 UserDefaults
-        // 读进内存(下面第一次访问 AppSettings.shared 时发生),恢复晚了就只落了盘、这次启动
-        // 的内存态还是空的。见 AppSettingsMirror.restoreIfPristine 的注释。
+        // Defer login-item sync off the launch critical path so SMAppService cannot stall/abort
+        // startup (e.g. on ad-hoc signed builds or macOS 26 backgroundtaskmanagementd edge cases).
+        let launchAtLogin = AppSettings.shared.launchAtLoginEnabled
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                LoginItemManager.shared.syncAtLaunch(enabled: launchAtLogin)
+                AppSettings.shared.syncLaunchAtLoginFromSystem()
+            }
+        }
         AppSettingsMirror.restoreIfPristine()
         AppSettingsMirror.startObserving()
-        // 启动时无条件写一次。只靠 startObserving 的话,一个从来没动过任何设置的用户
-        // 配置文件夹里压根不会有这个文件 —— 而"拷整个文件夹换机器"恰恰是这类用户最可能
-        // 走的路。幂等,内容没变时也就是重写一遍同样的字节。
         AppSettingsMirror.write()
-        // 备份文件夹贴上 App 图标(仅在它已经存在时),让它在 Finder 里认得出来。
         ICloudConfigStore.ensureFolderIconIfPresent()
         // 封面/头像全走 AsyncImage(内部用 URLSession.shared),它吃的是 URLCache.shared,
         // 默认容量小得可怜 —— 最近记录展开到 100 行再切个 tab 回来,九十多张封面全部
@@ -279,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 属性还是旧值(同 startObservingVolumeBannerPreference 上那条注释)。
         settings.$overlayShowTranslation
             .sink { on in
-                MainActor.assumeIsolated { LocalPlaybackSource.shared.showsTranslation = on }
+                LocalPlaybackSource.shared.showsTranslation = on
             }
             .store(in: &cancellables)
         // 同一个理由:BrowserPositionProbe 也在 LyrimuseCore 里,够不到 AppSettings,
