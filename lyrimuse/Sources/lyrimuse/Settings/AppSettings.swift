@@ -249,6 +249,7 @@ final class AppSettings: ObservableObject {
         static let menuBarSecondaryLine = "np:menuBarSecondaryLine"
         static let menuBarHoverShowsControls = "np:menuBarHoverShowsControls"
         static let menuBarShowsTitleWhenNoLyrics = "np:menuBarShowsTitleWhenNoLyrics"
+        static let menuBarShowsAlbumCover = "np:menuBarShowsAlbumCover"
         static let menuBarIconStyle = "np:menuBarIconStyle"
         static let menuBarIconAnimates = "np:menuBarIconAnimates"
         static let lyricsOffsetStepMs = "np:lyricsOffsetStepMs"
@@ -950,6 +951,9 @@ final class AppSettings: ObservableObject {
     // 不想外露歌名"留出口 —— 菜单栏没有截屏隐藏选项。
     @Published var menuBarShowsTitleWhenNoLyrics: Bool {
         didSet { defaults.set(menuBarShowsTitleWhenNoLyrics, forKey: Keys.menuBarShowsTitleWhenNoLyrics) }
+    }
+    @Published var menuBarShowsAlbumCover: Bool {
+        didSet { defaults.set(menuBarShowsAlbumCover, forKey: Keys.menuBarShowsAlbumCover) }
     }
     // 菜单栏那个图标长什么样。它只在**没在显示歌词**时出现(没在放歌、还没解析出这一句、
     // 或者菜单栏歌词整个关掉),所以它跟上面那些宽度设置是两回事,不受它们影响。
@@ -2087,6 +2091,7 @@ final class AppSettings: ObservableObject {
             ?? Self.defaultMenuBarHoverShowsControls
         menuBarShowsTitleWhenNoLyrics = (defaults.object(forKey: Keys.menuBarShowsTitleWhenNoLyrics) as? Bool)
             ?? Self.defaultMenuBarShowsTitleWhenNoLyrics
+        menuBarShowsAlbumCover = (defaults.object(forKey: Keys.menuBarShowsAlbumCover) as? Bool) ?? false
         menuBarIconStyle = defaults.string(forKey: Keys.menuBarIconStyle)
             .flatMap(MenuBarIconStyle.init(rawValue:)) ?? .default
         menuBarIconAnimates = (defaults.object(forKey: Keys.menuBarIconAnimates) as? Bool) ?? true

@@ -448,6 +448,8 @@ extension LyricSecondaryLine {
         case .nextLine: return L10n.t("下一句")
         case .translation: return L10n.t("译文")
         case .romanization: return L10n.t("读音")
+        case .trackAboveLyrics: return L10n.t("Song - Artist (Top) + Lyrics")
+        case .trackBelowLyrics: return L10n.t("Lyrics (Top) + Song - Artist")
         }
     }
 }
@@ -2099,6 +2101,7 @@ struct NotchLyricsView<Chrome: NotchChromeSource>: View {
         case .off, .nextLine: return 0.45
         case .translation: return 0.75
         case .romanization: return 0.6
+        case .trackAboveLyrics, .trackBelowLyrics: return 0.75
         }
     }
 

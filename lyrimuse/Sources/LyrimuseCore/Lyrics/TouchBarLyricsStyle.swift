@@ -38,6 +38,7 @@ public enum TouchBarLyricsStyle {
         case .nextLine: return 0.45
         case .translation: return 0.75
         case .romanization: return 0.6
+        case .trackAboveLyrics, .trackBelowLyrics: return 0.75
         }
     }
 

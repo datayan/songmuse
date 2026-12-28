@@ -1220,8 +1220,21 @@ final class MenuBarStatusItem: NSObject {
         // 压根没有可显示的行(整首没歌词 / 还在搜)时按开关用歌名占槽,不塌回图标 ——
         // 判据与三条边界(暂停不占宽 / 广告不显示 / 没歌名不兜底)都在 Core 的 MenuBarSlotPolicy.displayText,
         // 这里只消费。nil = 照旧收回图标。歌词旁那枚图标开着时兜底文字不带 ♪ 前缀(理由见那个函数)。
+        let isTrackMode = (secondaryKind == .trackAboveLyrics || secondaryKind == .trackBelowLyrics)
+        let rawTrackTitle = coordinator.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trackTitle = rawTrackTitle.isEmpty ? "" : rawTrackTitle.localizedCapitalized
+        let hasLyrics = !lyricText.isEmpty
+        let mainInputText: String = {
+            if isTrackMode && !hasLyrics && !trackTitle.isEmpty {
+                return trackTitle
+            }
+            if secondaryKind == .trackAboveLyrics && !trackTitle.isEmpty {
+                return trackTitle
+            }
+            return lyricText
+        }()
         let display = MenuBarSlotPolicy.displayText(
-            lyricText: lyricText, title: coordinator.displayTitle,
+            lyricText: mainInputText, title: trackTitle,
             isPlaying: coordinator.isPlayingNow, isAdBreak: coordinator.isCurrentTrackAdBreak,
             showsTitleWhenNoLyrics: settings.menuBarShowsTitleWhenNoLyrics,
             placeholderGlyph: MenuBarMarqueeRenderer.placeholderGlyph,
@@ -1229,17 +1242,27 @@ final class MenuBarStatusItem: NSObject {
         let text = display?.text ?? ""
         titleFallbackActive = display?.isFallback ?? false
         // 「♪ 歌名」兜底不是歌词句,没有副行可言,照旧按单行(13pt)画。
-        let twoRows = secondaryKind.showsSecondaryRow && !titleFallbackActive
+        let twoRows = secondaryKind.showsSecondaryRow && !titleFallbackActive && (!isTrackMode || hasLyrics)
         // 兜底文字不是歌词句,没有"这一句会显示多久"可言:配速走固定速度那条既有退路。
         let dwell: Double? = titleFallbackActive ? nil
             : (twoRows ? coordinator.menuBarLyrics.lineDwellSeconds : coordinator.menuBarLyrics.compactDwellSeconds)
         // 提前量窗口里这一句已经显示、但还没开唱(所以也还没染色)——滚动得等它走完才准起步,
         // 否则表现就是"还没染色就已经在滚"。双排取的是正在唱的那一句,出现即开唱,恒 0。
         let leadIn = twoRows ? 0 : coordinator.menuBarLyrics.compactLeadInSeconds
+        let computedSecondaryText: String? = {
+            guard twoRows else { return nil }
+            switch secondaryKind {
+            case .trackAboveLyrics:
+                return lyricText.isEmpty ? nil : lyricText
+            case .trackBelowLyrics:
+                return trackTitle.isEmpty ? nil : trackTitle
+            default:
+                return secondaryKind.secondaryText(currentLine: line, nextLineText: coordinator.menuBarLyrics.nextText)
+            }
+        }()
         rowState = RowState(
             kind: twoRows ? secondaryKind : .off,
-            secondaryText: twoRows
-                ? secondaryKind.secondaryText(currentLine: line, nextLineText: coordinator.menuBarLyrics.nextText) : nil,
+            secondaryText: computedSecondaryText,
             mainFont: MenuBarMarqueeRenderer.mainFont(for: text, twoRows: twoRows))
         let lyricsActive = display != nil
         // 占位态(「♪ 歌名」兜底 / 间奏 ♪)按**即将到来的那一句**定宽。
@@ -1263,17 +1286,13 @@ final class MenuBarStatusItem: NSObject {
         }
         // "装得下还是要滚"这个判定跟设置页那条预览共用同一个函数,两边不可能漂 ——
         // 见 MenuBarMarqueeRenderer.Presentation。
+        let isTrackTitleOnMain = (secondaryKind == .trackAboveLyrics && !trackTitle.isEmpty) || (isTrackMode && !hasLyrics && !trackTitle.isEmpty)
         switch MenuBarMarqueeRenderer.presentation(
             for: text,
-            windowWidth: settings.menuBarLyricsWidth,
-            // 让长句子在换到下一句之前滚完,而不是永远按固定速度爬。
-            // 单行用 compactDwellSeconds 而不是 currentLineDwellSeconds:显示窗口变了(唱完就
-            // 切走),用旧口径会把 dwell 算大 —— 长句后面接长间奏时按偏大的 dwell 配速,
-            // 句子会在只滚出开头一小截时就被换掉,比改动前更糟。见 CompactLyricLead
-            // .displayDurationMs。双排显示的就是 currentLine,用它自己的时长。
-            dwellSeconds: dwell,
+            windowWidth: isTrackTitleOnMain ? max(settings.menuBarLyricsWidth, ceil(text.size(withAttributes: [.font: rowState.mainFont]).width)) : settings.menuBarLyricsWidth,
+            dwellSeconds: isTrackTitleOnMain ? nil : dwell,
             leadInSeconds: leadIn,
-            widthMode: settings.menuBarLyricsWidthMode,
+            widthMode: isTrackTitleOnMain ? .adaptive : settings.menuBarLyricsWidthMode,
             font: rowState.mainFont
         ) {
         case .text(let visible):

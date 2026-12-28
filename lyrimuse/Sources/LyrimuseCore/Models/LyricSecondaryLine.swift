@@ -27,6 +27,8 @@ public enum LyricSecondaryLine: String, CaseIterable, Sendable {
     case nextLine
     case translation
     case romanization
+    case trackAboveLyrics
+    case trackBelowLyrics
 
     /// 副行那一行到底画不画 —— `.off` 时歌词行回到改动前"一行"的排法,逐像素不变。
     public var showsSecondaryRow: Bool { self != .off }
@@ -41,6 +43,7 @@ public enum LyricSecondaryLine: String, CaseIterable, Sendable {
         case .nextLine: raw = nextLineText
         case .translation: raw = currentLine?.translation
         case .romanization: raw = currentLine?.romanization
+        case .trackAboveLyrics, .trackBelowLyrics: raw = nil
         }
         guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
