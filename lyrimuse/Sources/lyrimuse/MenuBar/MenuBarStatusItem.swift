@@ -673,6 +673,7 @@ final class MenuBarStatusItem: NSObject {
     private func present(class cls: String, length: CGFloat, collapseDelay: TimeInterval,
                          dwellSeconds: TimeInterval? = nil,
                          targetIsProvisional: Bool = false,
+                         forceWiden: Bool = false,
                          interim: ((NSStatusBarButton) -> Void)? = nil,
                          render: (NSStatusBarButton) -> Void) {
         // 每次都从最新状态重算目标,历史挂起的目标一律作废。
@@ -695,6 +696,7 @@ final class MenuBarStatusItem: NSObject {
         // 按**当前槽宽**重新排版,不读这个键。
         let lyricSlotClasses: Set<String> = ["text", "fixed"]
         if let item = statusItem, let button = item.button, let interim,
+           !(forceWiden && length > item.length),
            lyricSlotClasses.contains(cls), lyricSlotClasses.contains(displayClass),
            MenuBarSlotPolicy.skipsResize(currentLength: item.length, targetLength: length,
                                          dwellSeconds: dwellSeconds,
@@ -1208,6 +1210,8 @@ final class MenuBarStatusItem: NSObject {
     /// 这一刻显示的是「♪ 歌名」兜底而不是歌词句(见 MenuBarSlotPolicy.displayText):配速与中间态渲染
     /// 据此不按歌词时长算(dwellSeconds 传 nil 走固定速度那条退路)。
     private var titleFallbackActive = false
+    /// 主行此刻是 `Song - Artist`(含 `trackAboveLyrics` 与无歌词单行模式):禁止跑马灯滚动。
+    private var trackTitleOnMain = false
 
     /// 同一个 runloop 回合里被订阅打醒多次时只跑一次。
     ///
@@ -1338,10 +1342,11 @@ final class MenuBarStatusItem: NSObject {
             || titleFallbackActive
             || (secondaryKind == .trackAboveLyrics && twoRows)
         )
+        trackTitleOnMain = isTrackTitleOnMain
         let trackMaxCap: CGFloat = 600
-        let mainTrackW = isTrackTitleOnMain ? ceil(MenuBarMarqueeRenderer.width(of: text, font: rowState.mainFont)) + 2 : 0
+        let mainTrackW = isTrackTitleOnMain ? ceil(MenuBarMarqueeRenderer.width(of: text, font: rowState.mainFont)) + 8 : 0
         let secondaryTrackW = (secondaryKind == .trackBelowLyrics && twoRows && !trackTitle.isEmpty)
-            ? ceil(MenuBarMarqueeRenderer.width(of: trackTitle, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont)) + 2 : 0
+            ? ceil(MenuBarMarqueeRenderer.width(of: trackTitle, font: MenuBarMarqueeRenderer.doubleRowSecondaryFont)) + 8 : 0
         let effectiveMaxWidth: CGFloat = {
             let base = settings.menuBarLyricsWidth
             let neededTrackW = max(mainTrackW, secondaryTrackW)
@@ -1409,6 +1414,7 @@ final class MenuBarStatusItem: NSObject {
             if fillPath != nil || icon != nil || rowState.twoRows || albumCover != nil || trackOnlyFallback {
                 present(class: "text", length: w, collapseDelay: 0,
                         dwellSeconds: dwell, targetIsProvisional: provisional,
+                        forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
                         interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                     showFixedWidth($0, text: text, windowWidth: textW,
                                    pacing: nil, fillPath: fillPath, icon: icon,
@@ -1421,6 +1427,7 @@ final class MenuBarStatusItem: NSObject {
             } else {
                 present(class: "text", length: w, collapseDelay: 0,
                         dwellSeconds: dwell, targetIsProvisional: provisional,
+                        forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
                         interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                     showStaticText($0, visible: visible, full: text)
                 }
@@ -1431,6 +1438,7 @@ final class MenuBarStatusItem: NSObject {
             let slotWidth = finalWindowWidth + MenuBarProgressIcon.reservedWidth(for: icon?.style) + coverReserved
             present(class: "fixed", length: slotWidth + Self.lyricsSlotPadding, collapseDelay: 0,
                     dwellSeconds: dwell,
+                    forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
                     interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                 showFixedWidth($0, text: lineText, windowWidth: finalWindowWidth, pacing: pacing,
                                fillPath: karaokeFillPath(for: lineText),
@@ -1541,7 +1549,7 @@ final class MenuBarStatusItem: NSObject {
             else { return nil }
             return p
         }()
-        let isTrackTitleOnMain = rowState.kind == .trackAboveLyrics
+        let isTrackTitleOnMain = trackTitleOnMain || rowState.kind == .trackAboveLyrics
         switch MenuBarMarqueeRenderer.presentation(
             for: text, windowWidth: usable,
             dwellSeconds: isTrackTitleOnMain ? nil : dwell,
