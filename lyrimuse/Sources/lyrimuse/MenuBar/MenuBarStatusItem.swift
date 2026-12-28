@@ -239,6 +239,10 @@ final class MenuBarStatusItem: NSObject {
             .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
         settings.$menuBarShowsAlbumCover.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &cancellables)
+        coordinator.$artworkData.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                if AppSettings.shared.menuBarShowsAlbumCover { self?.scheduleRefresh() }
+            }.store(in: &cancellables)
         coordinator.$artworkImage.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 if AppSettings.shared.menuBarShowsAlbumCover { self?.scheduleRefresh() }
@@ -1278,6 +1282,7 @@ final class MenuBarStatusItem: NSObject {
         let hasLyrics = line != nil
         let isInterlude = !hasLyrics && coordinator.menuBarLyrics.compactPlaceholder
         let albumCover = activeAlbumCover()
+        scrollingLabel.updateAlbumCover(albumCover)
         let coverReserved = MenuBarScrollingLabel.albumCoverReservedWidth(showing: albumCover != nil)
         // 只有在“无歌词且非间奏”时才触发“仅显示歌名 - 歌手(单行、自适应、不滚动)”。
         let trackOnlyFallback = isTrackMode && !hasLyrics && !isInterlude && !trackTitle.isEmpty

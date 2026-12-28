@@ -188,6 +188,7 @@ final class MenuBarScrollingLabel: NSView {
     private var preparedSecondary: MenuBarMarqueeRenderer.PreparedLine?
     private var preparedSecondaryFill: MenuBarMarqueeRenderer.PreparedLine?
     private var albumCoverImage: NSImage?
+    private var albumCoverCGImage: CGImage?
     private var highlighted = false
 
     /// 逐字染色的播放时钟快照:外面(MenuBarStatusItem)对表时存底,内部要重装填色动画
@@ -357,11 +358,7 @@ final class MenuBarScrollingLabel: NSView {
                         secondaryPacing: secondaryPacing,
                         showsAlbumCover: albumCover != nil)
         if coverChanged {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            albumCoverLayer.contents = albumCover
-            albumCoverLayer.isHidden = (albumCover == nil)
-            CATransaction.commit()
+            applyAlbumCoverLayer(albumCover)
         }
         guard next != plan else {
             isHidden = false
@@ -530,6 +527,7 @@ final class MenuBarScrollingLabel: NSView {
         preparedSecondary = nil
         preparedSecondaryFill = nil
         albumCoverImage = nil
+        albumCoverCGImage = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         textLayer.painter = nil
@@ -714,6 +712,23 @@ final class MenuBarScrollingLabel: NSView {
     // `48.5/72.5/96.5` 和 `36/60/84` 之间跳,差 12.5pt 正好够点到隔壁键。现在由
     // `MenuBarStatusItem.currentLyricsSlot()` 从槽宽(`item.length`,这一项的硬事实)反推,
     // 横向算式两边共用 `MenuBarHoverControls.lyricsSlot`。**别再加回来。**
+
+    /// 立刻更新左侧专辑封面(转成 CGImage 交给 Core Animation,避免 NSImage 跨曲缓存旧纹理)。
+    func updateAlbumCover(_ cover: NSImage?) {
+        albumCoverImage = cover
+        applyAlbumCoverLayer(cover)
+    }
+
+    private func applyAlbumCoverLayer(_ cover: NSImage?) {
+        let cgImage = cover?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        guard cgImage !== albumCoverCGImage || albumCoverLayer.isHidden != (cgImage == nil) else { return }
+        albumCoverCGImage = cgImage
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        albumCoverLayer.contents = cgImage
+        albumCoverLayer.isHidden = (cgImage == nil)
+        CATransaction.commit()
+    }
 
     /// 这一刻画着那枚进度图标没有。悬停三键要据此决定收歌词时能不能连图标一起收
     /// (答案是不能,见 `clearLyricsKeepingIcon`)。读这一层的**实际状态**而不是去读设置:

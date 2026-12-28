@@ -1054,6 +1054,19 @@ final class PlaybackCoordinator: ObservableObject {
             // 属性可能读到上一首的值(这个项目为这个时机踩过两次坑)。等 300ms 之后所有
             // willSet 都已落定,refreshHighResCover() 再去读一份自洽的快照。
             // 这 300ms 用户看不见 —— 系统那张小图在第一帧就已经显示了。
+            Publishers.CombineLatest(s.$title, s.$artist)
+                .map { "\($0)\u{1F}\($1)" }
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    self.highResCoverTask?.cancel()
+                    self.highResCoverTask = nil
+                    self.highResCoverApplied = nil
+                    if self.highResArtworkImage != nil { self.highResArtworkImage = nil }
+                    if self.highResArtworkThumbnail != nil { self.highResArtworkThumbnail = nil }
+                    if self.highResAverageHex != nil { self.highResAverageHex = nil }
+                },
             Publishers.CombineLatest4(s.$title, s.$artist, s.$album, s.$artworkData)
                 .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
                 .sink { [weak self] _, _, _, _ in
