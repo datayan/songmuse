@@ -196,105 +196,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppSettingsMirror.startObserving()
         AppSettingsMirror.write()
         ICloudConfigStore.ensureFolderIconIfPresent()
-        // 封面/头像全走 AsyncImage(内部用 URLSession.shared),它吃的是 URLCache.shared,
-        // 默认容量小得可怜 —— 最近记录展开到 100 行再切个 tab 回来,九十多张封面全部
-        // 重新下载。给共享缓存一个像样的容量,磁盘部分跨启动依然有效。
         URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 256 << 20)
-        // 焦点被网页视频这类 App 占着、屏上的播放器又没有 AppleScript 时,播放控制不发(发出去会控到占用者),
-        // 给一声提示音说明这次没生效。见 MusicPlaybackController.ControlRoute.withheld。
         MusicPlaybackController.onControlWithheld = { NSSound.beep() }
-        // 启动后把 Last.fm 信息页那批小图(头像/封面)提前解码进内存:那一页是用户点进
-        // 设置才打开的,启动到点进去之间有充足的空窗,预热完再打开就不会闪占位符了
-        // (触发点是 LastfmStatsService 首次实例化 → loadSnapshot → prewarm)。
-        // 延后 3 秒,不跟启动本身抢资源;没连 Last.fm 的话 loadSnapshot 直接返回,零成本。
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             _ = LastfmStatsService.shared
         }
-        // 系统默认的 .help(_:) 悬浮提示延迟(NSInitialToolTipDelay,大约 1~1.5 秒)
-        // 太长,容易被误以为悬浮提示没工作。这个值是 AppKit 从本 App 自己的 UserDefaults
-        // 域里读的,不是全局系统设置,只影响这个 App 进程内的 .help() 提示,不会改到
-        // 别的 App。.register(defaults:) 只在内存里注册一个后备默认值,不会写盘持久化,
-        // 每次启动都要重新设一次;调到 150ms 之后,这个 App 里所有用到 .help() 的地方
-        // 悬浮后都会更快弹出提示。
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 150])
-
         let settings = AppSettings.shared
-
-        // ConfigStore/FeatureSettingsStore 写配置文件、引擎自己写歌词/封面缓存都
-        // 假设这个目录已经存在，但谁都不会在写之前 createDirectory——这里无条件、幂等
-        // 地建一次，不依赖引导流程是否跑完，第一次启动就先把这个目录建好。
         try? FileManager.default.createDirectory(
             at: LyrimusePaths.configDir,
             withIntermediateDirectories: true)
-
-        // 引擎的 launchd job 对账。必须在启动路径上跑,这是 Sparkle 自动更新 /
-        // Homebrew cask upgrade / 手动拖 .app 覆盖这三条路唯一的兜底 —— 它们都不经过
-        // build.sh,而换掉引擎二进制会让 launchd 缓存的 LWCR 失效、KeepAlive 一直
-        // 拉不起来(完整机理见 EngineServiceManager.reconcileAfterLaunch 的注释)。
-        // 内部自己判断该不该动、并且整段跑在后台串行队列上,这里不会阻塞启动。
         EngineServiceManager.reconcileAfterLaunch()
-        // 引擎预解析要问播放器的那几样(Music 的队列与专辑曲目、Spotify 随机、网页版队列)由 App 代跑,
-        // 引擎自己不发 AppleEvent(见 PlayerQueryServer)。
         PlayerQueryServer.shared.start()
-        // 主线程卡住几秒就记一行、卡久了采一次调用栈(见 MainThreadWatchdog)。
         MainThreadWatchdog.shared.start()
-
-        // 这一句决定 App 是普通应用(占 Dock + 进 Cmd-Tab)还是菜单栏专属应用。
-        //
-        // 更正:这段原来写"默认(没碰过'在 Dock 中显示'这个设置的人)是
-        // .accessory"、"不需要 Info.plist 的 LSUIElement" —— 两句都不对。showInDock 的
-        // 兜底是 `?? true`(AppSettings.init),所以新用户走的是 .regular、**有** Dock 图标;
-        // 而 build.sh 打包时确实写了 LSUIElement=true,是这里在启动时把它翻回 .regular。
-        // 两处一起看才说得通:plist 让它默认不占 Dock,这一行按用户的设置再决定要不要占。
-        //
-        // AppSettings.showInDock 的 didSet 不会在它自己 init() 赋初值这一步触发
-        // (Swift 语义,实测见 ConfigPortability.clearAllConfig 上那段),所以这里必须
-        // 显式按持久化的值应用一次。
         NSApp.setActivationPolicy(settings.showInDock ? .regular : .accessory)
-        // (之前这里还推一份全局 preferWordLevelKaraoke。已撤:逐字填色改成各展示面
-        //  自己的开关,引擎始终解析逐字数据,不再有要往 Core 推的全局值。)
         LocalPlaybackSource.shared.chineseVariant = settings.lyricsChineseVariant
-        // 跟上面那行同一个理由:LocalPlaybackSource 自己不读 UserDefaults(它在
-        // LyrimuseCore 里,够不到 AppSettings),启动时不推一次的话它会一直用默认值,
-        // 用户的选择要等到下次在设置页里改动才生效。
         LocalPlaybackSource.shared.romanizationScripts = settings.romanizationScripts
         LocalPlaybackSource.shared.splitsLongLyricLines = settings.splitLongLyricLines
         LocalPlaybackSource.shared.mergesShortLyricLines = settings.mergeShortLyricLines
         LineLayoutBudgets.shared.start()
-        // 悬浮歌词的「译文」也得让 Core 知道 —— 它**不是**给歌词装载用的(译文转不转由
-        // chineseVariant 决定,跟这个开关无关),而是给悬浮歌词 ⚙ 菜单里「简繁转换」那一项的显隐判据用:
-        // 译文没在悬浮歌词上时,把一首日文歌的中文机翻转成繁体是一次看不见的改动,那一项就不该
-        // 出现(见 LocalPlaybackSource.currentLyricsSupportsChineseVariant 的注释)。那个菜单只在悬浮歌词上,
-        // 所以看的是悬浮歌词那份,不是歌词窗口的 showTranslation(04 章决策 42)。
-        //
-        // 这一项用**订阅**而不是像上面几行那样赋一次值:它有好几个写入点(「内容」浮层、
-        // ⚙ 菜单、全局快捷键 GlobalHotkeys、引导页),双写模式漏掉
-        // 任何一个都会让判据停在旧值。@Published 在订阅那一刻会先发一次当前值,所以
-        // "启动时推一次"也被它一并覆盖了,不需要再单独赋一遍。
-        // 闭包里用**参数**、不回头读 AppSettings:@Published 是 willSet 时机发布,那一刻
-        // 属性还是旧值(同 startObservingVolumeBannerPreference 上那条注释)。
         settings.$overlayShowTranslation
             .sink { on in
                 LocalPlaybackSource.shared.showsTranslation = on
             }
             .store(in: &cancellables)
-        // 同一个理由:BrowserPositionProbe 也在 LyrimuseCore 里,够不到 AppSettings,
-        // 启动时不推一次的话"浏览器歌词同步"卡片里配好的配对要等用户重新打开设置页
-        // 才会生效。
         BrowserPositionProbe.shared.platformBrowserPairs = settings.browserPlatformPairs
-        // 引擎那几路网页平台探针也只对配对过的浏览器跑(引擎 browserpairs.go),配对关系得镜像进
-        // features.json。用订阅:写配对的地方有好几处(设置页、配对 / 取消配对),订阅那一刻先发的当前值顺带把
-        // 启动时那一次也写了(没变就不落盘)。闭包里用参数,理由同上面 showTranslation。
         settings.$browserPlatformPairs
             .removeDuplicates()
             .sink { pairs in
                 Task { @MainActor in await FeatureSettingsStore.shared.syncBrowserPlatformPairs(pairs) }
             }
             .store(in: &cancellables)
-        // 同上:用户手动挑进来的浏览器,它们的引擎族判定结果存在 AppSettings 里,而
-        // BrowserAutomationPermission 在 LyrimuseCore 里够不到。不灌这一次的话,重启之后
-        // `family(...)` 对这些浏览器返回 nil —— 表现是"我加过的浏览器重启后从配对列表里
-        // 消失了",而配对本身还好端端存在 browserPlatformPairs 里。
         BrowserAutomationPermission.manuallyAddedFamilies = settings.manualBrowserFamilies
             .compactMapValues { BrowserAutomationPermission.Family(rawValue: $0) }
 

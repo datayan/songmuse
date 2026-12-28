@@ -47,7 +47,10 @@ enum AppSettingsMirror {
 
     /// 立刻写一份镜像。导入配置之后要显式调一次(见 ConfigPortability.importData)。
     static func write() {
-        let payload = ConfigPortability.exportableAppSettings()
+        let rawPayload = ConfigPortability.exportableAppSettings()
+        // v1.16.0+ UserDefaults can contain non-JSON types (Date/Data) that trigger an
+        // uncatchable ObjC NSInvalidArgumentException in JSONSerialization.data.
+        let payload = rawPayload.filter { JSONSerialization.isValidJSONObject([$0.key: $0.value]) }
         guard !payload.isEmpty else { return }
         do {
             try FileManager.default.createDirectory(
@@ -80,7 +83,7 @@ enum AppSettingsMirror {
             object: UserDefaults.standard,
             queue: .main
         ) { _ in
-            MainActor.assumeIsolated {
+            Task { @MainActor in
                 pendingWrite?.cancel()
                 pendingWrite = Task { @MainActor in
                     try? await Task.sleep(for: debounce)
