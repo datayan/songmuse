@@ -674,6 +674,7 @@ final class MenuBarStatusItem: NSObject {
                          dwellSeconds: TimeInterval? = nil,
                          targetIsProvisional: Bool = false,
                          forceWiden: Bool = false,
+                         immediate: Bool = false,
                          interim: ((NSStatusBarButton) -> Void)? = nil,
                          render: (NSStatusBarButton) -> Void) {
         // 每次都从最新状态重算目标,历史挂起的目标一律作废。
@@ -696,6 +697,7 @@ final class MenuBarStatusItem: NSObject {
         // 按**当前槽宽**重新排版,不读这个键。
         let lyricSlotClasses: Set<String> = ["text", "fixed"]
         if let item = statusItem, let button = item.button, let interim,
+           !immediate,
            !(forceWiden && length > item.length),
            lyricSlotClasses.contains(cls), lyricSlotClasses.contains(displayClass),
            MenuBarSlotPolicy.skipsResize(currentLength: item.length, targetLength: length,
@@ -830,7 +832,7 @@ final class MenuBarStatusItem: NSObject {
         // 下一拍算出来的往往已经作数了 —— 若只看当拍的 provisional,窗口会在第二拍当场失效、
         // 立刻建一次,等于没等。实测那一幕:14.980 建、14.996 开窗、15.132 就建了。
         let settleOpen = iconExitSettleBegan != nil
-        if statusItem != nil, displayClass == "icon" || targetIsProvisional || settleOpen,
+        if statusItem != nil, !immediate, displayClass == "icon" || targetIsProvisional || settleOpen,
            lyricSlotClasses.contains(cls) {
             let now = Date()
             let began = iconExitSettleBegan ?? now
@@ -861,7 +863,7 @@ final class MenuBarStatusItem: NSObject {
                 observeRemaining = 0
             }
             let delay = max(observeRemaining, Self.rebuildQuietSecs - now.timeIntervalSince(lastRebuildAt))
-            if delay > 0 {
+            if !immediate && delay > 0 {
                 // debug 级(降噪):推迟是自适应模式的**常态**节流路径,每换一句
                 // 都走到,notice 级会让它逐句落盘。错位排查真正要对时间线的是"重建何时
                 // 执行"(下面那条,3s 至多一次,保持 notice);推迟细节要看时开 debug 采集。
@@ -1212,6 +1214,8 @@ final class MenuBarStatusItem: NSObject {
     private var titleFallbackActive = false
     /// 主行此刻是 `Song - Artist`(含 `trackAboveLyrics` 与无歌词单行模式):禁止跑马灯滚动。
     private var trackTitleOnMain = false
+    /// 上一次渲染时的曲目键,用于识别换歌并立刻一次性切槽宽(不吃 3 秒节流窗)。
+    private var lastTrackKey = ""
 
     /// 同一个 runloop 回合里被订阅打醒多次时只跑一次。
     ///
@@ -1275,6 +1279,9 @@ final class MenuBarStatusItem: NSObject {
         // 压根没有可显示的行(整首没歌词 / 还在搜)时按开关用歌名占槽,不塌回图标 ——
         // 判据与三条边界(暂停不占宽 / 广告不显示 / 没歌名不兜底)都在 Core 的 MenuBarSlotPolicy.displayText,
         // 这里只消费。nil = 照旧收回图标。歌词旁那枚图标开着时兜底文字不带 ♪ 前缀(理由见那个函数)。
+        let currentTrackKey = coordinator.title + "\u{1F}" + coordinator.artist
+        let trackChanged = (currentTrackKey != lastTrackKey)
+        lastTrackKey = currentTrackKey
         let isTrackMode = secondaryKind.isTrackMode
         let trackTitle = LyricSecondaryLine.formattedTrackLabel(
             title: coordinator.displayTitle,
@@ -1415,6 +1422,7 @@ final class MenuBarStatusItem: NSObject {
                 present(class: "text", length: w, collapseDelay: 0,
                         dwellSeconds: dwell, targetIsProvisional: provisional,
                         forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
+                        immediate: trackChanged,
                         interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                     showFixedWidth($0, text: text, windowWidth: textW,
                                    pacing: nil, fillPath: fillPath, icon: icon,
@@ -1428,6 +1436,7 @@ final class MenuBarStatusItem: NSObject {
                 present(class: "text", length: w, collapseDelay: 0,
                         dwellSeconds: dwell, targetIsProvisional: provisional,
                         forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
+                        immediate: trackChanged,
                         interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                     showStaticText($0, visible: visible, full: text)
                 }
@@ -1439,6 +1448,7 @@ final class MenuBarStatusItem: NSObject {
             present(class: "fixed", length: slotWidth + Self.lyricsSlotPadding, collapseDelay: 0,
                     dwellSeconds: dwell,
                     forceWiden: isTrackTitleOnMain || (secondaryKind == .trackBelowLyrics && twoRows),
+                    immediate: trackChanged,
                     interim: { [weak self] in self?.renderInterimLyrics($0, text: text) }) {
                 showFixedWidth($0, text: lineText, windowWidth: finalWindowWidth, pacing: pacing,
                                fillPath: karaokeFillPath(for: lineText),
